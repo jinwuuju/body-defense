@@ -51,6 +51,10 @@ let L: Layout = computeLayout(window.innerWidth, window.innerHeight, window.devi
 let speed = save.speed === 2 ? 2 : 1, userPaused = false, pendingStart = false, deskTurn = 0, overAt = 0, lastWarn = 0, bannerTimer = 0, tickUntil = 0;
 let cardKey = '', cardMode = '', coachKey = '';
 let runSeen = new Set<string>();
+/** A press on a unit becomes a tap on release, or a drag once the pointer travels DRAG_PX css pixels. */
+interface Press { id: number; from: number; cx: number; cy: number; x: number; y: number; drag: boolean }
+const DRAG_PX = 6;
+let press: Press | null = null;
 const tickQ: { html: string; cls: string }[] = [];
 setMuted(save.muted);
 
@@ -99,7 +103,8 @@ function showCard(html: string): void {
   c.classList.remove('hidden'); c.scrollTop = 0;
   $('.x', c).addEventListener('click', clearSel);
 }
-function clearSel(): void { view.sel = -1; cardKey = ''; cardMode = ''; $('#card').classList.add('hidden'); placeCellAct(); }
+function hideSel(): void { view.sel = -1; cardKey = ''; cardMode = ''; $('#card').classList.add('hidden'); placeCellAct(); }
+function clearSel(): void { press = null; view.drag = null; canvas.classList.remove('dragging'); hideSel(); }
 function refreshSel(): void {
   if (!sim) return;
   const c = view.sel >= 0 ? sim.cells[view.sel] : null;
@@ -118,17 +123,52 @@ function tap(x: number, y: number): void {
     if (hit) { cardMode = 'enemy'; showCard(enemyInfo(hit)); }
     return;
   }
-  if (view.sel >= 0 && view.sel !== ci && sim.cells[view.sel]) { move(sim, view.sel, ci); view.sel = sim.cells[ci] ? ci : -1; }
-  else view.sel = view.sel === ci || !sim.cells[ci] ? -1 : ci;
+  // Any action on the selected unit ends the selection, so the next tap starts fresh.
+  if (view.sel >= 0 && view.sel !== ci && sim.cells[view.sel]) { move(sim, view.sel, ci); clearSel(); return; }
+  view.sel = view.sel === ci || !sim.cells[ci] ? -1 : ci;
   cardKey = '';
   if (view.sel < 0) clearSel(); else refreshSel();
+}
+function boardAt(ev: PointerEvent): { x: number; y: number } {
+  const r = canvas.getBoundingClientRect();
+  return { x: ((ev.clientX - r.left) / r.width) * L.vw - L.ox, y: ((ev.clientY - r.top) / r.height) * L.vh - L.oy };
 }
 canvas.addEventListener('pointerdown', ev => {
   unlockAudio();
   if (view.intro) { view.intro.t = view.intro.d; return; }
-  const r = canvas.getBoundingClientRect();
-  tap(((ev.clientX - r.left) / r.width) * L.vw - L.ox, ((ev.clientY - r.top) / r.height) * L.vh - L.oy);
+  if (ev.button !== 0 || press) return;
+  const p = boardAt(ev), ci = cellAt(p.x, p.y);
+  // Pressing a unit waits for release (tap) or movement (drag). Everything else is a tap right away.
+  if (sim && !sim.over && ci >= 0 && sim.cells[ci]) {
+    press = { id: ev.pointerId, from: ci, cx: ev.clientX, cy: ev.clientY, x: p.x, y: p.y, drag: false };
+    try { canvas.setPointerCapture(ev.pointerId); } catch { /* capture is only a nicety */ }
+    return;
+  }
+  tap(p.x, p.y);
 });
+canvas.addEventListener('pointermove', ev => {
+  if (!press || ev.pointerId !== press.id) return;
+  if (!press.drag) {
+    if (Math.hypot(ev.clientX - press.cx, ev.clientY - press.cy) < DRAG_PX) return;
+    press.drag = true;
+    hideSel();
+    canvas.classList.add('dragging');
+  }
+  const p = boardAt(ev);
+  view.drag = { from: press.from, x: p.x, y: p.y, to: cellAt(p.x, p.y) };
+});
+function release(ev: PointerEvent, cancel: boolean): void {
+  if (!press || ev.pointerId !== press.id) return;
+  const pr = press;
+  press = null; view.drag = null; canvas.classList.remove('dragging');
+  if (cancel || !sim || sim.over || modalOpen()) return;
+  if (!pr.drag) { tap(pr.x, pr.y); return; }
+  const p = boardAt(ev), to = cellAt(p.x, p.y);
+  if (to >= 0 && to !== pr.from && sim.cells[pr.from]) move(sim, pr.from, to);
+  clearSel();
+}
+canvas.addEventListener('pointerup', ev => release(ev, false));
+canvas.addEventListener('pointercancel', ev => release(ev, true));
 
 function doSummon(): void {
   if (!sim || sim.over) return;
@@ -144,8 +184,8 @@ bind('b-rec', () => { if (sim && !sim.over) showRecipes(sim, save); });
 bind('b-note', () => showNotebook(save, () => undefined));
 bind('abx', doAbx);
 bind('coach', () => { if ($('#coach').classList.contains('act')) mergeAll(); });
-bind('ca-merge', () => { if (sim && view.sel >= 0 && merge(sim, view.sel)) { cardKey = ''; refreshSel(); } });
-bind('ca-sell', () => { if (sim && view.sel >= 0) { sell(sim, view.sel); cardKey = ''; refreshSel(); } });
+bind('ca-merge', () => { if (sim && view.sel >= 0 && merge(sim, view.sel)) clearSel(); });
+bind('ca-sell', () => { if (sim && view.sel >= 0 && sell(sim, view.sel)) clearSel(); });
 bind('spd', () => { speed = speed === 1 ? 2 : 1; save.speed = speed; store(save); });
 bind('snd', () => { save.muted = !save.muted; setMuted(save.muted); store(save); });
 bind('pau', () => { userPaused = !userPaused; });

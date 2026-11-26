@@ -20,13 +20,15 @@ export interface View {
   kick: number[][]; kdx: number[][]; kdy: number[][]; pop: number[];
   recoil: Map<number, number[]>; bubbles: Map<number, { text: string; t: number }>;
   sel: number; zone: number; scene: HTMLCanvasElement | null; sceneKey: string; goldBump: number; intro: Intro | null; comboPop: number;
+  /** Unit being dragged: source cell, pointer in board space, and the cell under it (-1 off the grid). */
+  drag: { from: number; x: number; y: number; to: number } | null;
 }
 export function newView(): View {
   const grid = (): number[][] => Array.from({ length: COLS * ROWS }, () => [0, 0, 0]);
   return {
     t: 0, shake: 0, stop: 0, slow: 0, flash: 0, flashCol: '#ffffff', parts: [], floats: [], fx: [], rings: [], ghosts: [], decals: [], motes: [],
     kick: grid(), kdx: grid(), kdy: grid(), pop: new Array<number>(COLS * ROWS).fill(0), recoil: new Map(), bubbles: new Map(),
-    sel: -1, zone: 0, scene: null, sceneKey: '', goldBump: 0, intro: null, comboPop: 0,
+    sel: -1, zone: 0, scene: null, sceneKey: '', goldBump: 0, intro: null, comboPop: 0, drag: null,
   };
 }
 
@@ -257,6 +259,7 @@ function drawCells(g: Ctx, sim: Sim, v: View, dt: number): void {
         else { ix -= v.kdx[i][k] * 1.8 * q; iy -= v.kdy[i][k] * 1.8 * q; }
       }
       g.save();
+      if (v.drag && v.drag.from === i) g.globalAlpha = 0.3;
       g.translate(p.x + off[k][0] + ix, p.y + 9 + off[k][1] + iy);
       g.scale(pop * sx * (1 + 0.2 * q), pop * sy * (1 - 0.2 * q));
       g.drawImage(unitSprite(c.id, f), -US / 2, -US + 1);
@@ -286,6 +289,27 @@ function drawCells(g: Ctx, sim: Sim, v: View, dt: number): void {
       g.beginPath(); g.arc(p.x, p.y, UNIT[sc.id].range, 0, TAU); g.stroke(); g.setLineDash([]);
     }
   }
+}
+
+/** Drag-to-move: the picked-up unit follows the pointer; the drop cell shows stack (gold) or swap/empty and the reach from there. */
+function drawDrag(g: Ctx, sim: Sim, v: View): void {
+  const d = v.drag, c = d ? sim.cells[d.from] : null;
+  if (!d || !c) return;
+  const u = UNIT[c.id];
+  if (d.to >= 0 && d.to !== d.from) {
+    const p = cellCenter(d.to), t = sim.cells[d.to], stack = !!t && t.id === c.id && t.n + c.n <= 3, k = 10;
+    g.fillStyle = stack ? 'rgba(255,226,122,0.3)' : t ? 'rgba(127,207,255,0.25)' : 'rgba(255,255,255,0.16)';
+    g.fillRect(p.x - 11, p.y - 11, 22, 22);
+    g.fillStyle = stack ? '#ffe27a' : '#ffffff';
+    for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { g.fillRect(p.x + sx * k - (sx > 0 ? 3 : 0), p.y + sy * k, 4, 1); g.fillRect(p.x + sx * k, p.y + sy * k - (sy > 0 ? 3 : 0), 1, 4); }
+    if (u.dmg > 0) {
+      g.strokeStyle = 'rgba(255,255,255,0.75)'; g.lineWidth = 0.6; g.setLineDash([2, 2]); g.lineDashOffset = -v.t * 8;
+      g.beginPath(); g.arc(p.x, p.y, u.range, 0, TAU); g.stroke(); g.setLineDash([]);
+    }
+  }
+  const x = Math.round(d.x), y = Math.round(d.y), off = OFF[c.n], f = Math.floor(v.t * 6) % 2;
+  g.globalAlpha = 0.35; g.fillStyle = '#22151d'; oval(g, x, y + 10, 9, 3); g.globalAlpha = 1;
+  for (let k = 0; k < c.n; k++) g.drawImage(unitSprite(c.id, f), x + off[k][0] - US / 2, y + 4 + off[k][1] - US + 1);
 }
 
 function drawEnemies(g: Ctx, sim: Sim, v: View, dt: number, minX: number, maxX: number): void {
@@ -597,7 +621,7 @@ export function draw(g: Ctx, sim: Sim | null, v: View, dt: number, real: number,
   lumenAnim(g, v);
   if (sim) { drawCells(g, sim, v, dt); drawEnemies(g, sim, v, dt, 2 - L.ox, L.vw - L.ox - 2); }
   drawFx(g, v, dt);
-  if (sim) drawBoss(g, sim, v, dt);
+  if (sim) { drawBoss(g, sim, v, dt); drawDrag(g, sim, v); }
   g.restore();
   if (sim && !sim.over) {
     const ratio = sim.enemies.length / capOf(sim);

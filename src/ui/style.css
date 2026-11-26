@@ -24,6 +24,7 @@ button.ghost { background: transparent; color: var(--muted); font-weight: 600; }
 /* Full-bleed battlefield with a translucent HUD floating over it. */
 #app { position: fixed; inset: 0; overflow: hidden; background: #120f1a; }
 #cv { position: absolute; left: 0; top: 0; display: block; image-rendering: pixelated; touch-action: none; cursor: pointer; }
+#cv.dragging { cursor: grabbing; }
 #hud { position: absolute; inset: 0; pointer-events: none; }
 #top > *, #bottom > *, #card, #cellact, .row > * { pointer-events: auto; }
 .pill, .gauge, .tools button, .sq, #card, #ticker, #coach, #cellact button { background: var(--glass); border: 1px solid var(--line); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
