@@ -129,3 +129,10 @@ export const LINKS: LinkDef[] = [
   { id: 'flu-pneu', text: '독감 → 기도 방어 약화 → 2차 세균성 폐렴' },
   { id: 'abx-resist', text: '항생제 오남용 → 내성균 증가' },
 ];
+
+// One-liners enemies say the first time they appear (and in intros). Each carries one fact.
+export const QUIPS: Record<string, string> = {
+  dust: '여긴 우리가 접수한다!', pm: '코털? 난 그냥 통과!', pollen: '에취! 간질간질~', smoke: '섬모야, 좀 쉬어…',
+  cold: '우린 200종이 넘어!', flu: '감기랑 헷갈리지 마!', bact: '항생제만 없으면…', resist: '항생제? 안 통해!',
+  wrong: '틀렸지? 다시 왔다!', pmstorm: '오늘 미세먼지 나쁨!', bossFlu: '고열과 몸살을 주마!', bossAsthma: '기도를 좁혀 주지!', bossPneu: '폐포에 물을 채워 주마!',
+};

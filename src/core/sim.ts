@@ -169,7 +169,7 @@ export function spawn(sim: Sim, id: string, label = '', cardId = '', s = 0): Ene
   const p = pathPos(s);
   const e: Enemy = { uid: sim.uid++, def, hp: max, max, s, x: p.x, y: p.y, slowT: 0, slowAmt: 0, markT: 0, flash: 0, skillT: 0, skill2T: 0, label, cardId, age: 0 };
   sim.enemies.push(e);
-  sim.events.push({ t: 'spawn', id, x: p.x, y: p.y, boss: def.boss });
+  sim.events.push({ t: 'spawn', id, uid: e.uid, x: p.x, y: p.y, boss: def.boss });
   return e;
 }
 
@@ -216,7 +216,7 @@ function die(sim: Sim, e: Enemy): void {
     if (e.def.id === 'bossFlu') sim.complication = sim.waveT > 35 ? 1 : -1;
   }
   if (e.def.id === 'wrong') sim.coins += 1;
-  sim.events.push({ t: 'kill', x: e.x, y: e.y, id: e.def.id, kind: e.def.kind, gold: e.def.gold, boss: e.def.boss, elite: e.def.elite, combo: sim.combo, cardId: e.cardId, r: e.def.r });
+  sim.events.push({ t: 'kill', uid: e.uid, x: e.x, y: e.y, id: e.def.id, kind: e.def.kind, gold: e.def.gold, boss: e.def.boss, elite: e.def.elite, combo: sim.combo, cardId: e.cardId, r: e.def.r });
 }
 function hurt(sim: Sim, e: Enemy, raw: number, u: UnitDef | null, m: number, crit: boolean, ctx: Ctx): void {
   if (e.hp <= 0) return;
@@ -227,7 +227,7 @@ function hurt(sim: Sim, e: Enemy, raw: number, u: UnitDef | null, m: number, cri
   if (crit) d *= 2;
   d = Math.max(1, Math.round(d));
   e.hp -= d; e.flash = 0.09;
-  sim.events.push({ t: 'hit', x: e.x, y: e.y, d, eff: m >= 1.5 ? 2 : 1, crit, boss: e.def.boss });
+  sim.events.push({ t: 'hit', uid: e.uid, x: e.x, y: e.y, d, eff: m >= 1.5 ? 2 : 1, crit, boss: e.def.boss });
   if (u && u.execute > 0 && !e.def.boss && !e.def.elite && e.hp > 0 && e.hp / e.max < u.execute) { e.hp = 0; sim.events.push({ t: 'eat', x: e.x, y: e.y }); }
   if (e.hp <= 0) die(sim, e);
 }
@@ -273,7 +273,7 @@ export function useAbx(sim: Sim): number {
     return 0;
   }
   const raw = 300 * count(sim, 'abx') * (1 + 0.2 * sim.up.med);
-  sim.events.push({ t: 'abx', ok: true, n: targets.length });
+  sim.events.push({ t: 'abx', ok: true, n: targets.length, pts: targets.map(e => [e.x, e.y]) });
   for (const e of targets) hurt(sim, e, raw, null, 1, false, { vax: false, trig: false });
   sim.enemies = sim.enemies.filter(e => e.hp > 0);
   return targets.length;
@@ -351,7 +351,7 @@ export function tick(sim: Sim, dt: number): void {
         continue;
       }
       c.cds[k] = u.cd * (0.92 + sim.rnd() * 0.16);
-      sim.events.push({ t: 'shot', cell: i, k, x0: p.x, y0: p.y, x1: tg.x, y1: tg.y, id: u.id, aoe: u.aoe, all: u.all, range: u.range });
+      sim.events.push({ t: 'shot', cell: i, k, x0: p.x, y0: p.y, x1: tg.x, y1: tg.y, tu: tg.uid, id: u.id, aoe: u.aoe, all: u.all, range: u.range });
       if (u.all) {
         const r2 = u.range * u.range;
         for (const e of sim.enemies) { const dx = e.x - p.x, dy = e.y - p.y; if (dx * dx + dy * dy <= r2) strike(sim, u, e, raw, ctx); }

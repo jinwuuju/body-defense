@@ -1,7 +1,8 @@
 // Code-drawn pixel sprites (same approach as the reporter RPG: no image files, shared outline rule).
 import { ellipse, hash2, hex, makeCanvas, mix, px, rect, shade, type Ctx } from '../art/pixel';
 import { ZONES, type ZoneDef } from '../data/defs';
-import { COLS, H, PH, PW, PX0, PX1, PY0, PY1, ROWS, W, cellCenter } from '../core/sim';
+import { COLS, PH, PW, PX0, PY0, ROWS, cellCenter } from '../core/sim';
+import { MAP_H, MAP_W, type Layout } from './layout';
 
 const INK = '#22151d', EYE = '#33243f';
 
@@ -24,9 +25,11 @@ function softOutline(c: HTMLCanvasElement): void {
 }
 
 function bean(g: Ctx, cx: number, cy: number, rx: number, ry: number, col: string): void {
-  ellipse(g, cx, cy, rx, ry, shade(col, -0.2));
-  ellipse(g, cx, cy - 1, rx, ry - 1, col);
-  rect(g, cx - Math.round(rx * 0.5), cy - ry + 2, 2, 1, shade(col, 0.5));
+  ellipse(g, cx, cy, rx, ry, shade(col, -0.28));
+  ellipse(g, cx, cy - 1, rx, ry - 1, shade(col, -0.1));
+  ellipse(g, cx - 1, cy - 2, rx - 1, ry - 2, col);
+  rect(g, cx - Math.round(rx * 0.5), cy - ry + 2, 2, 1, shade(col, 0.55));
+  px(g, cx - Math.round(rx * 0.5) - 1, cy - ry + 3, shade(col, 0.4));
 }
 function eyes(g: Ctx, x: number, y: number, gap = 5): void {
   rect(g, x, y, 2, 3, EYE); rect(g, x + gap, y, 2, 3, EYE);
@@ -236,50 +239,135 @@ const urls = new Map<string, string>();
 export function unitIcon(id: string): string { let u = urls.get('u' + id); if (!u) { u = unitSprite(id, 0).toDataURL(); urls.set('u' + id, u); } return u; }
 export function enemyIcon(id: string, r: number): string { let u = urls.get('e' + id); if (!u) { u = enemySprite(id, r, 0).toDataURL(); urls.set('e' + id, u); } return u; }
 
-function decor(g: Ctx, z: number, P: ZoneDef): void {
-  const hi = shade(P.wall, 0.16), lo = shade(P.wall, -0.14);
+function rr(g: Ctx, x: number, y: number, w: number, h: number, col: string): void { rect(g, x + 1, y, w - 2, h, col); rect(g, x, y + 1, w, h - 2, col); }
+
+/** Zone-specific tissue around the board. It tells the player which part of the airway this is. */
+function wallDecor(g: Ctx, z: number, L: Layout, hi: string, lo: string): void {
+  const vw = L.vw, vh = L.vh;
   if (z === 0) {
-    for (let k = 0; k < 3; k++) { const x = 44 + k * 6, y = 5 + k * 10, w = 126 - k * 12; rect(g, x, y, w, 6, hi); rect(g, x, y + 5, w, 1, lo); rect(g, x + 2, y + 1, w - 4, 1, shade(P.wall, 0.3)); }
+    // nasal conchae: shelves reaching in from alternating sides
+    for (let y = 8, k = 0; y < vh; y += 27, k++) {
+      const w = Math.round(vw * 0.64), x = k % 2 ? vw - w : 0;
+      rr(g, x - 2, y, w + 4, 9, lo); rr(g, x - 2, y, w + 4, 8, hi); rect(g, x + 3, y + 1, w - 6, 1, shade(hi, 0.35));
+    }
   } else if (z === 1) {
-    ellipse(g, 62, 20, 12, 7, lo); ellipse(g, 62, 19, 12, 7, hi); rect(g, 60, 26, 4, 8, hi);
-    for (let i = 0; i < 12; i++) { rect(g, 112 + i, 8 + i * 2, 2, 2, '#fff6f0'); rect(g, 158 - i, 8 + i * 2, 2, 2, '#fff6f0'); }
+    // pharynx muscle bands, the epiglottis leaf and the white vocal folds
+    for (let x = 4, k = 0; x < vw; x += 17, k++) { rect(g, x, 0, 7, vh, hi); rect(g, x + 6, 0, 1, vh, lo); }
+    const ex = L.ox + 60, ey = Math.max(16, L.oy + 14);
+    ellipse(g, ex, ey + 1, 15, 8, lo); ellipse(g, ex, ey, 15, 8, shade(hi, 0.2)); rect(g, ex - 2, ey + 6, 5, 9, shade(hi, 0.2));
+    for (let i = 0; i < 14; i++) { rect(g, L.ox + 106 + i, ey - 8 + i, 3, 2, '#fff6f0'); rect(g, L.ox + 160 - i, ey - 8 + i, 3, 2, '#fff6f0'); }
   } else if (z === 2) {
-    for (let x = 36; x < W - 8; x += 16) { rect(g, x, 3, 9, 30, '#f6ece2'); rect(g, x, 3, 9, 1, '#ffffff'); rect(g, x, 32, 9, 1, '#d9c6b4'); rect(g, x, H - 11, 9, 8, '#f6ece2'); }
+    // tracheal cartilage rings
+    for (let y = 6; y < vh; y += 29) { rect(g, 0, y, vw, 10, '#f3e6d8'); rect(g, 0, y, vw, 1, '#ffffff'); rect(g, 0, y + 9, vw, 1, '#d2bca6'); rect(g, 0, y + 10, vw, 2, lo); }
   } else {
-    for (let i = 0; i < 12; i++) { const x = 40 + Math.floor(hash2(i, 1, 7) * 130), y = 7 + Math.floor(hash2(i, 2, 7) * 22), r = 4 + Math.floor(hash2(i, 3, 7) * 3); ellipse(g, x, y, r, r, lo); ellipse(g, x, y, r - 1, r - 1, shade(P.wall, 0.24)); px(g, x - 1, y - 2, '#ffffff'); }
-    rect(g, 34, 34, 140, 1, '#d0505a'); rect(g, 34, 36, 140, 1, '#6c8df0');
+    // alveoli: thin-walled bubbles wrapped in capillaries
+    const n = Math.round((vw * vh) / 620);
+    for (let i = 0; i < n; i++) {
+      const x = Math.floor(hash2(i, 1, 7) * vw), y = Math.floor(hash2(i, 2, 7) * vh), r = 5 + Math.floor(hash2(i, 3, 7) * 5);
+      ellipse(g, x, y, r, r, lo); ellipse(g, x, y, r - 1, r - 1, shade(hi, 0.12)); rect(g, x - 2, y - r + 2, 2, 1, '#ffffff');
+    }
+    for (let x = 0; x < vw; x++) {
+      px(g, x, Math.round(vh * 0.2 + Math.sin(x * 0.11) * 5), '#d0505a'); px(g, x, Math.round(vh * 0.2 + 3 + Math.sin(x * 0.11 + 1) * 5), '#6c8df0');
+      px(g, x, Math.round(vh * 0.93 + Math.sin(x * 0.09) * 4), '#d0505a');
+    }
   }
 }
 
-export function background(z: number): HTMLCanvasElement {
-  const P = ZONES[z], { c, g } = makeCanvas(W, H), t = 9;
-  rect(g, 0, 0, W, H, P.wall);
-  for (let y = 0; y < H; y += 2) for (let x = (y % 4) / 2; x < W; x += 2) {
-    const h = hash2(x, y, z + 3);
-    if (h < 0.07) px(g, x, y, shade(P.wall, -0.1)); else if (h > 0.95) px(g, x, y, shade(P.wall, 0.12));
-  }
-  decor(g, z, P);
-  rect(g, PX0 - t, 0, 2 * t, PY0, P.edge);
+function board(g: Ctx, z: number, P: ZoneDef): void {
+  const t = 9;
+  g.fillStyle = 'rgba(30,14,30,0.3)';
+  g.fillRect(PX0 - t + 2, PY0 - t + 3, PW + 2 * t, PH + 2 * t);
+  rect(g, PX0 - t, 14, 2 * t, PY0 - 14, P.edge);
   rect(g, PX0 - t, PY0 - t, PW + 2 * t, PH + 2 * t, P.edge);
   rect(g, PX0 - t + 1, PY0 - t + 1, PW + 2 * t - 2, PH + 2 * t - 2, P.lumen);
-  rect(g, PX0 - t + 1, 0, 2 * t - 2, PY0, P.lumen);
+  rect(g, PX0 - t + 1, 15, 2 * t - 2, PY0 - 15, P.lumen);
+  rect(g, PX0 - t + 1, PY0 - t + 1, PW + 2 * t - 2, 2, shade(P.lumen, -0.07));
+  rect(g, PX0 - t + 1, PY0 + PH + t - 3, PW + 2 * t - 2, 2, shade(P.lumen, 0.4));
   rect(g, PX0 + t, PY0 + t, PW - 2 * t, PH - 2 * t, P.edge);
   rect(g, PX0 + t + 1, PY0 + t + 1, PW - 2 * t - 2, PH - 2 * t - 2, P.floor);
-  const ar = shade(P.lumen, -0.14);
-  for (let x = PX0 + 16; x < PX1 - 8; x += 22) {
-    px(g, x, PY0 - 1, ar); px(g, x + 1, PY0, ar); px(g, x, PY0 + 1, ar);
-    px(g, x + 1, PY1 - 1, ar); px(g, x, PY1, ar); px(g, x + 1, PY1 + 1, ar);
-  }
-  for (let y = PY0 + 16; y < PY1 - 8; y += 22) {
-    px(g, PX1 - 1, y, ar); px(g, PX1, y + 1, ar); px(g, PX1 + 1, y, ar);
-    px(g, PX0 - 1, y + 1, ar); px(g, PX0, y, ar); px(g, PX0 + 1, y + 1, ar);
-  }
-  for (let y = 6; y < PY0 - 12; y += 10) { px(g, PX0 - 1, y, ar); px(g, PX0, y + 1, ar); px(g, PX0 + 1, y, ar); }
-  if (z === 0) for (const y of [3, 9, 15]) { rect(g, PX0 - t + 1, y, 4, 1, '#5d3b22'); rect(g, PX0 + t - 5, y + 3, 4, 1, '#5d3b22'); }
+  rect(g, PX0 + t + 1, PY0 + t + 1, PW - 2 * t - 2, 2, shade(P.floor, 0.22));
+  if (z === 0) for (const y of [17, 23, 29]) { rect(g, PX0 - t + 1, y, 4, 1, '#5d3b22'); rect(g, PX0 + t - 5, y + 3, 4, 1, '#5d3b22'); }
   for (let i = 0; i < COLS * ROWS; i++) {
     const p = cellCenter(i);
-    rect(g, p.x - 11, p.y - 11, 22, 22, shade(P.tile, -0.14)); rect(g, p.x - 11, p.y - 11, 22, 21, P.tile); rect(g, p.x - 10, p.y - 11, 20, 1, shade(P.tile, 0.35));
-    px(g, p.x - 11, p.y - 11, P.floor); px(g, p.x + 10, p.y - 11, P.floor); px(g, p.x - 11, p.y + 10, P.floor); px(g, p.x + 10, p.y + 10, P.floor);
+    g.fillStyle = 'rgba(255,255,255,0.2)'; g.fillRect(p.x - 11, p.y - 10, 22, 20); g.fillRect(p.x - 10, p.y - 11, 20, 22);
+    g.fillStyle = 'rgba(255,255,255,0.3)'; g.fillRect(p.x - 10, p.y - 11, 20, 1);
+    g.fillStyle = 'rgba(70,24,48,0.2)'; g.fillRect(p.x - 10, p.y + 10, 20, 1);
+  }
+}
+
+/** Full-window scene for a zone: tissue wall, zone decor and the board (ring, island, tiles) at the layout offset. */
+export function buildScene(z: number, L: Layout): HTMLCanvasElement {
+  const P = ZONES[z], { c, g } = makeCanvas(L.vw, L.vh);
+  const hi = shade(P.wall, 0.15), lo = shade(P.wall, -0.14);
+  rect(g, 0, 0, L.vw, L.vh, P.wall);
+  wallDecor(g, z, L, hi, lo);
+  for (let y = 0; y < L.vh; y += 2) for (let x = (y % 4) / 2; x < L.vw; x += 2) {
+    const h = hash2(x, y, z + 3);
+    if (h < 0.06) px(g, x, y, lo); else if (h > 0.96) px(g, x, y, hi);
+  }
+  g.fillStyle = 'rgba(32,20,44,0.24)';
+  g.fillRect(0, 0, L.vw, L.vh);
+  g.translate(L.ox, L.oy);
+  board(g, z, P);
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  return c;
+}
+
+// Anatomy map of the airway: nose, pharynx and larynx, trachea and bronchi, alveoli.
+export const MAP_ANCHOR: number[][] = [[30, 14], [60, 31], [60, 54], [27, 71]];
+export const MAP_LABELS: { t: string; x: number; y: number; a: CanvasTextAlign }[] = [
+  { t: '코안', x: 72, y: 13, a: 'left' }, { t: '인두·후두', x: 72, y: 33, a: 'left' }, { t: '기관·기관지', x: 50, y: 57, a: 'right' }, { t: '폐포', x: 60, y: 78, a: 'center' },
+];
+export const MAP_PATH: number[][] = [[1, 20], [12, 20], [30, 14], [56, 17], [60, 30], [60, 44], [60, 58], [44, 65], [27, 71]];
+
+function mapPart(g: Ctx, part: number, lum: string, edge: string): void {
+  if (part === 0) {
+    rr(g, 8, 4, 50, 21, edge); rr(g, 9, 5, 48, 19, lum);
+    rect(g, 1, 16, 9, 8, edge); rect(g, 1, 17, 10, 6, lum);
+    for (let k = 0; k < 3; k++) rect(g, 24, 8 + k * 5, 30, 2, edge);
+    px(g, 3, 17, edge); px(g, 5, 22, edge); px(g, 7, 17, edge);
+  } else if (part === 1) {
+    rect(g, 54, 14, 12, 34, edge); rect(g, 55, 15, 10, 33, lum); rect(g, 54, 15, 2, 8, lum);
+    for (let i = 0; i < 10; i++) rect(g, 66 + i, 34 + Math.round(i * 1.5), 2, 3, edge);
+    rect(g, 56, 37, 6, 1, edge); px(g, 62, 36, edge); px(g, 63, 35, edge);
+    for (let i = 0; i < 3; i++) { rect(g, 56 + i, 42 + i, 1, 2, edge); rect(g, 63 - i, 42 + i, 1, 2, edge); }
+  } else if (part === 2) {
+    rect(g, 56, 48, 8, 13, edge); rect(g, 57, 48, 6, 13, lum);
+    for (const y of [50, 53, 56]) rect(g, 57, y, 6, 1, edge);
+    for (let i = 0; i < 13; i++) { const dx = Math.round(i * 1.9), dy = Math.round(i * 0.75); rect(g, 55 - dx, 59 + dy, 4, 4, edge); rect(g, 61 + dx, 59 + dy, 4, 4, edge); }
+    for (let i = 0; i < 13; i++) { const dx = Math.round(i * 1.9), dy = Math.round(i * 0.75); rect(g, 56 - dx, 60 + dy, 2, 2, lum); rect(g, 62 + dx, 60 + dy, 2, 2, lum); }
+  } else {
+    for (const [x, y] of [[24, 72], [30, 75], [19, 75], [27, 68], [35, 72], [96, 72], [90, 75], [101, 75], [93, 68], [85, 72]]) { ellipse(g, x, y, 3, 3, edge); ellipse(g, x, y, 2, 2, lum); }
+    px(g, 22, 77, '#e0607f'); px(g, 33, 77, '#6c8df0'); px(g, 98, 77, '#e0607f'); px(g, 88, 77, '#6c8df0');
+  }
+}
+/** z 0..3 lights one zone, 4 lights all of them. */
+export function mapSprite(z: number): HTMLCanvasElement {
+  let c = cache.get('map' + z);
+  if (!c) {
+    const m = makeCanvas(MAP_W, MAP_H), g = m.g;
+    g.fillStyle = 'rgba(24,18,34,0.62)';
+    g.fillRect(1, 0, MAP_W - 2, MAP_H); g.fillRect(0, 1, 1, MAP_H - 2); g.fillRect(MAP_W - 1, 1, 1, MAP_H - 2);
+    ellipse(g, 32, 67, 26, 12, '#4a2f3e'); ellipse(g, 90, 67, 26, 12, '#4a2f3e');
+    for (const part of [3, 2, 0, 1]) { const lit = z === 4 || z === part; mapPart(g, part, lit ? '#ffe9dc' : '#9c7d83', lit ? '#f1cf8b' : '#5e3f4a'); }
+    c = m.c; cache.set('map' + z, c);
   }
   return c;
+}
+
+const ICON_PAINT: Record<string, (g: Ctx) => void> = {
+  up: g => { rect(g, 5, 1, 2, 1, '#ffe27a'); rect(g, 4, 2, 4, 1, '#ffe27a'); rect(g, 3, 3, 6, 1, '#ffe27a'); rect(g, 2, 4, 8, 1, '#ffe27a'); rect(g, 4, 5, 4, 6, '#f2c14e'); rect(g, 4, 5, 1, 6, '#ffe27a'); },
+  dice: g => { rr(g, 1, 1, 10, 10, '#fff6ee'); rect(g, 1, 9, 10, 2, '#d9cfc4'); for (const [x, y] of [[3, 3], [8, 3], [5, 5], [3, 8], [8, 8]]) rect(g, x, y, 2, 2, '#e0475a'); },
+  star: g => { rect(g, 5, 0, 2, 12, '#ff9fb0'); rect(g, 0, 5, 12, 2, '#ff9fb0'); rect(g, 3, 3, 6, 6, '#ffc2cc'); rect(g, 4, 2, 4, 8, '#ffc2cc'); rect(g, 2, 4, 8, 4, '#ffc2cc'); rect(g, 5, 5, 2, 2, '#ffffff'); },
+  book: g => { rr(g, 1, 1, 10, 11, '#7fdcca'); rect(g, 1, 2, 2, 9, '#3f9c8c'); rect(g, 5, 4, 4, 1, '#17302b'); rect(g, 5, 6, 4, 1, '#17302b'); rect(g, 5, 8, 3, 1, '#17302b'); },
+};
+export function uiIcon(name: string): string {
+  let u = urls.get('i' + name);
+  if (!u) {
+    const m = makeCanvas(14, 14);
+    m.g.translate(1, 1); (ICON_PAINT[name] || ICON_PAINT.star)(m.g); m.g.setTransform(1, 0, 0, 1, 0, 0);
+    softOutline(m.c);
+    u = m.c.toDataURL(); urls.set('i' + name, u);
+  }
+  return u;
 }

@@ -1,130 +1,139 @@
 import './ui/style.css';
-import { ENEMY, TIER_SELL, UNIT, WAVES, ZONES } from './data/defs';
+import { ENEMY, QUIPS, TIER_SELL, UNIT, WAVES, ZONES } from './data/defs';
 import { BRIEFS, CARDS } from './data/desk';
-import { H, W, abxReady, capOf, cellAt, count, merge, move, newSim, resolveBrief, resolveDesk, sell, startWave, summon, summonCost, tick, useAbx, type Ev, type Sim } from './core/sim';
+import { abxReady, capOf, cellAt, cellCenter, count, merge, move, newSim, resolveBrief, resolveDesk, sell, startWave, summon, summonCost, tick, useAbx, type Ev, type Sim } from './core/sim';
 import { setMuted, unlockAudio } from './view/audio';
+import { computeLayout, type Layout } from './view/layout';
 import { draw, feed, newView, type View } from './view/render';
-import { enemyIcon, unitIcon } from './view/sprites';
-import { $, el, initModal, modalOpen } from './ui/dom';
-import { enemyInfo, showBrief, showDeadline, showDesk, showGamble, showNotebook, showOpening, showRecipes, showTitle, showUpgrade, unitInfo } from './ui/panels';
+import { enemyIcon, mapSprite, uiIcon, unitIcon } from './view/sprites';
+import { $, initModal, modalOpen } from './ui/dom';
+import { enemyInfo, showBrief, showDeadline, showDesk, showGamble, showNotebook, showRecipes, showTitle, showUpgrade, unitInfo } from './ui/panels';
 import { addOnce, loadSave, pickCard, store } from './ui/store';
 
 const app = $('#app');
 app.innerHTML = `
-  <div id='top'>
-    <div class='row'>
-      <div class='wave'><span id='wv'>준비</span><small id='zn'></small></div>
-      <div class='res'><span id='gdw'><i class='dot g'></i><b id='gd'>0</b></span><span><i class='dot c'></i><b id='cn'>0</b></span></div>
-      <div class='btns'><button id='spd'>×1</button><button id='snd'>♪</button><button id='pau'>Ⅱ</button></div>
+  <canvas id='cv'></canvas>
+  <div id='hud'>
+    <div id='top'>
+      <div class='pill wave'><b id='wv'>진입</b><span id='zn'>코안</span></div>
+      <div class='gauge'><i id='gg'></i><b id='ggt'>0/50</b><em id='tm'></em></div>
+      <div class='tools'><button id='spd' title='속도'>×1</button><button id='pau' title='일시정지'>Ⅱ</button><button id='snd' title='소리'>♪</button></div>
     </div>
-    <div class='bar time'><i id='tm'></i></div>
-    <div class='bar gauge'><i id='gg'></i><span id='ggt'>증상 0/50</span></div>
-  </div>
-  <div id='stage'><canvas id='cv'></canvas><div id='banner'></div><div id='toasts'></div><button id='abx' class='hidden'>항생제 투여</button></div>
-  <div id='info'></div>
-  <div id='bar'>
-    <button id='b-sum' class='primary'><b>소환</b><small id='sumc'>20 G</small></button>
-    <button id='b-gam'><b>뽑기</b><small id='gamc'>코인 0</small></button>
-    <button id='b-up'><b>강화</b><small>계열 피해</small></button>
-    <button id='b-rec'><b>조합</b><small>신화</small></button>
-    <button id='b-note'><b>수첩</b><small>도감</small></button>
+    <div id='ticker'></div>
+    <div id='card' class='hidden'></div>
+    <div id='cellact' class='hidden'><button id='ca-merge' class='primary'>합성</button><button id='ca-sell'>판매</button></div>
+    <div id='banner'></div>
+    <div id='bottom'>
+      <button id='coach'></button>
+      <div class='wallet'><span id='gdw' class='pill'><i class='dot g'></i><b id='gd'>0</b></span><span class='pill'><i class='dot c'></i><b id='cn'>0</b></span><span id='mis' class='pill hidden'></span></div>
+      <div class='row'>
+        <button id='b-up' class='sq' title='강화'><img alt=''><small>강화</small></button>
+        <button id='b-gam' class='sq' title='확률 뽑기'><img alt=''><small>뽑기</small></button>
+        <button id='b-sum' class='summon' title='소환 (스페이스)'><b>소환</b><span><i class='dot g'></i><em id='sumc'>20</em></span></button>
+        <button id='b-rec' class='sq' title='신화 조합'><img alt=''><small>조합</small></button>
+        <button id='b-note' class='sq' title='취재수첩'><img alt=''><small>수첩</small></button>
+        <button id='abx' class='hidden' title='항생제 투여 (A)'><img alt=''><span id='abxt'>투여</span></button>
+      </div>
+    </div>
   </div>
   <div id='modal'></div>`;
 initModal($('#modal'));
+const setIcon = (sel: string, url: string): void => { ($(sel) as unknown as HTMLImageElement).src = url; };
+setIcon('#b-up img', uiIcon('up')); setIcon('#b-gam img', uiIcon('dice')); setIcon('#b-rec img', uiIcon('star')); setIcon('#b-note img', uiIcon('book')); setIcon('#abx img', unitIcon('abx'));
 
 const canvas = $<HTMLCanvasElement>('#cv');
 const g = canvas.getContext('2d')!;
 const save = loadSave();
+const ZONE_FOE = ['', 'cold', 'pollen', 'bact'];
 let sim: Sim | null = null;
 let view: View = newView();
-let speed = save.speed === 2 ? 2 : 1, userPaused = false, deskTurn = 0, scale = 2, infoMode = 'tip', infoKey = '', overAt = 0, lastWarn = 0, bannerTimer = 0;
+let L: Layout = computeLayout(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1, 48, 100);
+let speed = save.speed === 2 ? 2 : 1, userPaused = false, pendingStart = false, deskTurn = 0, overAt = 0, lastWarn = 0, bannerTimer = 0, tickUntil = 0;
+let cardKey = '', cardMode = '', coachKey = '';
+let runSeen = new Set<string>();
+const tickQ: { html: string; cls: string }[] = [];
 setMuted(save.muted);
 
 function resize(): void {
   const dpr = window.devicePixelRatio || 1;
-  const availW = app.clientWidth, availH = app.clientHeight - $('#top').offsetHeight - $('#bar').offsetHeight - 128;
-  const s = Math.max(1, Math.floor(Math.min((availW * dpr) / W, (availH * dpr) / H)));
-  scale = s; canvas.width = W * s; canvas.height = H * s;
-  canvas.style.width = (W * s) / dpr + 'px'; canvas.style.height = (H * s) / dpr + 'px';
-  $('#stage').style.height = (H * s) / dpr + 'px';
+  const topCss = $('#top').getBoundingClientRect().bottom + 4, bottomCss = $('#bottom').offsetHeight + 2;
+  L = computeLayout(app.clientWidth, app.clientHeight, dpr, topCss, bottomCss);
+  canvas.width = L.vw * L.s; canvas.height = L.vh * L.s;
+  canvas.style.width = (L.vw * L.s) / dpr + 'px'; canvas.style.height = (L.vh * L.s) / dpr + 'px';
+  app.classList.toggle('wide', L.wide);
+  view.motes = [];
+  placeCellAct();
 }
 window.addEventListener('resize', resize);
 
 const textCache: Record<string, string> = {};
 function setText(id: string, text: string): void { if (textCache[id] !== text) { textCache[id] = text; $('#' + id).textContent = text; } }
-function toast(html: string, cls = ''): void {
-  const box = $('#toasts'), t = el(`<div class='toast ${cls}'>${html}</div>`);
-  box.appendChild(t);
-  while (box.children.length > 3 && box.firstElementChild) box.firstElementChild.remove();
-  window.setTimeout(() => t.remove(), 3600);
-}
+function ticker(html: string, cls = ''): void { tickQ.push({ html, cls }); if (tickQ.length > 4) tickQ.shift(); }
 function banner(title: string, sub = '', cls = ''): void {
   const b = $('#banner');
   b.className = 'show ' + cls;
   b.innerHTML = `<b>${title}</b>${sub ? `<small>${sub}</small>` : ''}`;
   window.clearTimeout(bannerTimer);
-  bannerTimer = window.setTimeout(() => { b.className = cls; }, 1700);
+  bannerTimer = window.setTimeout(() => { b.className = cls; }, 1100);
 }
 
 function mergeAll(): void {
   if (!sim) return;
   for (let i = 0; i < sim.cells.length; i++) { const c = sim.cells[i]; if (c && c.n === 3 && UNIT[c.id].tier < 3) merge(sim, i); }
 }
-function tipHtml(): string {
-  if (!sim) return '';
-  if (sim.summons === 0) return `<p class='tip'><b>소환</b>을 눌러 유닛을 뽑자. 적이 증상 한도까지 쌓이면 끝난다.</p>`;
-  if (sim.cells.some(c => !!c && c.n === 3 && UNIT[c.id].tier < 3)) return `<p class='tip'>같은 유닛 3개가 모였다. 화살표가 뜬 칸을 눌러 <b>합성</b>하자.</p><div class='acts'><button id='i-all' class='primary'>모두 합성</button></div>`;
-  if (sim.wave <= 2) return `<p class='tip'>유닛이나 적을 <b>누르면</b> 설명과 상성이 나온다. 무효인 상대는 때리지 못한다.</p>`;
-  if (sim.wave <= 4) return `<p class='tip'>2웨이브마다 <b>데스크 콜</b>. 맞히면 취재 코인을 얻어 <b>뽑기</b>를 할 수 있다.</p>`;
-  const z = ZONES[Math.floor((sim.wave - 1) / 5)];
-  return `<p class='tip'><b>${z.name}</b> ${z.line}.${count(sim, 'abx') > 0 ? ' 항생제는 세균이 보일 때만 투여하자.' : ''}</p>`;
+/** Merge and sell buttons float next to the selected cell. */
+function placeCellAct(): void {
+  const box = $('#cellact'), c = sim && view.sel >= 0 ? sim.cells[view.sel] : null;
+  if (!sim || !c || sim.over) { box.classList.add('hidden'); return; }
+  const u = UNIT[c.id], p = cellCenter(view.sel), below = p.y < 90;
+  box.classList.remove('hidden');
+  box.classList.toggle('below', below);
+  box.style.left = (L.ox + p.x) * L.u + 'px';
+  box.style.top = (L.oy + p.y + (below ? 14 : -15)) * L.u + 'px';
+  $('#ca-merge').classList.toggle('hidden', !(c.n === 3 && u.tier < 3));
+  setText('ca-sell', '판매 +' + TIER_SELL[u.tier]);
 }
-function refreshInfo(): void {
-  const box = $('#info');
-  if (sim && view.sel >= 0 && sim.cells[view.sel]) {
-    const c = sim.cells[view.sel]!, u = UNIT[c.id], can = c.n === 3 && u.tier < 3, key = 'u' + view.sel + c.id + c.n;
-    if (key === infoKey) return;
-    infoKey = key; infoMode = 'unit';
-    box.innerHTML = unitInfo(u, c.n) + `<div class='acts'>${can ? `<button id='i-merge' class='primary'>합성</button>` : ''}<button id='i-sell'>판매 +${TIER_SELL[u.tier]} G</button><small>다른 칸을 누르면 옮긴다</small></div>`;
-    box.scrollTop = 0;
-    const mg = box.querySelector('#i-merge');
-    if (mg) mg.addEventListener('click', () => { if (sim && merge(sim, view.sel)) { infoKey = ''; refreshInfo(); } });
-    $('#i-sell', box).addEventListener('click', () => { if (!sim) return; sell(sim, view.sel); if (!sim.cells[view.sel]) view.sel = -1; infoKey = ''; refreshInfo(); });
-    return;
-  }
-  if (infoMode === 'enemy') return;
-  const html = tipHtml();
-  if (html === infoKey) return;
-  infoKey = html; infoMode = 'tip';
-  box.innerHTML = html;
-  const all = box.querySelector('#i-all');
-  if (all) all.addEventListener('click', mergeAll);
+function showCard(html: string): void {
+  const c = $('#card');
+  c.innerHTML = html + `<button class='x' aria-label='닫기'>×</button>`;
+  c.classList.remove('hidden'); c.scrollTop = 0;
+  $('.x', c).addEventListener('click', clearSel);
+}
+function clearSel(): void { view.sel = -1; cardKey = ''; cardMode = ''; $('#card').classList.add('hidden'); placeCellAct(); }
+function refreshSel(): void {
+  if (!sim) return;
+  const c = view.sel >= 0 ? sim.cells[view.sel] : null;
+  if (!c) { if (cardMode === 'unit') clearSel(); else placeCellAct(); return; }
+  const key = 'u' + view.sel + c.id + c.n;
+  if (key !== cardKey) { cardKey = key; cardMode = 'unit'; showCard(unitInfo(UNIT[c.id], c.n)); }
+  placeCellAct();
 }
 function tap(x: number, y: number): void {
   if (!sim || sim.over) return;
   const ci = cellAt(x, y);
   if (ci < 0) {
     let hit = '', bd = 1e9;
-    for (const e of sim.enemies) { const d = (e.x - x) * (e.x - x) + (e.y - y) * (e.y - y), rr = (e.def.r + 5) * (e.def.r + 5); if (d < rr && d < bd) { bd = d; hit = e.def.id; } }
-    view.sel = -1; infoKey = '';
-    if (hit) { infoMode = 'enemy'; $('#info').innerHTML = enemyInfo(hit); $('#info').scrollTop = 0; } else { infoMode = 'tip'; refreshInfo(); }
+    for (const e of sim.enemies) { const d = (e.x - x) * (e.x - x) + (e.y - y) * (e.y - y), rr = (e.def.r + 6) * (e.def.r + 6); if (d < rr && d < bd) { bd = d; hit = e.def.id; } }
+    clearSel();
+    if (hit) { cardMode = 'enemy'; showCard(enemyInfo(hit)); }
     return;
   }
-  infoMode = 'tip';
   if (view.sel >= 0 && view.sel !== ci && sim.cells[view.sel]) { move(sim, view.sel, ci); view.sel = sim.cells[ci] ? ci : -1; }
   else view.sel = view.sel === ci || !sim.cells[ci] ? -1 : ci;
-  infoKey = ''; refreshInfo();
+  cardKey = '';
+  if (view.sel < 0) clearSel(); else refreshSel();
 }
 canvas.addEventListener('pointerdown', ev => {
   unlockAudio();
+  if (view.intro) { view.intro.t = view.intro.d; return; }
   const r = canvas.getBoundingClientRect();
-  tap(((ev.clientX - r.left) / r.width) * W, ((ev.clientY - r.top) / r.height) * H);
+  tap(((ev.clientX - r.left) / r.width) * L.vw - L.ox, ((ev.clientY - r.top) / r.height) * L.vh - L.oy);
 });
 
 function doSummon(): void {
   if (!sim || sim.over) return;
   const r = summon(sim);
-  if (r < 0 && performance.now() - lastWarn > 1500) { lastWarn = performance.now(); toast(r === -1 ? '골드가 부족하다' : '자리가 없다. 합성하거나 판매하자', 'bad'); }
+  if (r < 0 && performance.now() - lastWarn > 1500) { lastWarn = performance.now(); ticker(r === -1 ? '골드가 부족하다' : '자리가 없다. 합성하거나 판매하자', 'bad'); }
 }
 function doAbx(): void { if (sim && abxReady(sim)) useAbx(sim); }
 function bind(id: string, fn: () => void): void { $('#' + id).addEventListener('click', () => { unlockAudio(); fn(); }); }
@@ -134,58 +143,69 @@ bind('b-up', () => { if (sim && !sim.over) showUpgrade(sim); });
 bind('b-rec', () => { if (sim && !sim.over) showRecipes(sim, save); });
 bind('b-note', () => showNotebook(save, () => undefined));
 bind('abx', doAbx);
+bind('coach', () => { if ($('#coach').classList.contains('act')) mergeAll(); });
+bind('ca-merge', () => { if (sim && view.sel >= 0 && merge(sim, view.sel)) { cardKey = ''; refreshSel(); } });
+bind('ca-sell', () => { if (sim && view.sel >= 0) { sell(sim, view.sel); cardKey = ''; refreshSel(); } });
 bind('spd', () => { speed = speed === 1 ? 2 : 1; save.speed = speed; store(save); });
 bind('snd', () => { save.muted = !save.muted; setMuted(save.muted); store(save); });
 bind('pau', () => { userPaused = !userPaused; });
 window.addEventListener('keydown', e => {
   if (!sim || modalOpen()) return;
+  if (view.intro) { view.intro.t = view.intro.d; return; }
   if (e.code === 'Space' || e.key === 's') { e.preventDefault(); unlockAudio(); doSummon(); }
   else if (e.key === 'm') mergeAll();
   else if (e.key === 'a') doAbx();
+  else if (e.key === 'Escape') clearSel();
 });
 
 function onEvent(ev: Ev): void {
   switch (ev.t) {
-    case 'spawn':
-      if (addOnce(save.seenEnemies, ev.id)) {
-        const e = ENEMY[ev.id];
-        toast(`<b>속보</b>${e.name} 등장 · ${e.plain}`, 'news');
+    case 'spawn': {
+      const first = addOnce(save.seenEnemies, ev.id), e = ENEMY[ev.id];
+      if (first) {
         if (ev.id === 'pm') addOnce(save.links, 'pm');
         if (ev.id === 'smoke') addOnce(save.links, 'smoke');
         if (ev.id === 'resist') addOnce(save.links, 'abx-resist');
         store(save);
       }
-      if (ev.boss) banner(ENEMY[ev.id].name, '제한 시간 안에 잡아라', 'boss');
+      if (ev.boss) { view.intro = { kind: 'boss', t: 0, d: 1.5, z: view.zone, id: ev.id }; break; }
+      if (!runSeen.has(ev.id) || ev.id === 'wrong') {
+        runSeen.add(ev.id);
+        if (QUIPS[ev.id]) view.bubbles.set(ev.uid, { text: QUIPS[ev.id], t: 2.6 });
+        if (ev.id !== 'wrong') ticker(`<b>${first ? '속보' : '등장'}</b>${e.name} · ${e.plain}`);
+      }
       break;
+    }
     case 'summon': case 'merge': case 'mythic':
-      if (addOnce(save.seenUnits, ev.id)) { store(save); toast(`<b>새 유닛</b>${UNIT[ev.id].name} · ${UNIT[ev.id].plain}`); }
-      else if (ev.gift) toast(`<b>획득</b>${UNIT[ev.id].name}`);
-      infoKey = '';
+      if (addOnce(save.seenUnits, ev.id)) { store(save); ticker(`<b>새 유닛</b>${UNIT[ev.id].name} · ${UNIT[ev.id].plain}`); }
+      else if (ev.gift) ticker(`<b>획득</b>${UNIT[ev.id].name}`);
+      refreshSel();
       break;
-    case 'sell': case 'move': infoKey = ''; break;
+    case 'sell': case 'move': refreshSel(); break;
     case 'wave':
-      if (!ev.boss) banner('WAVE ' + ev.n);
+      if (!ev.boss && (ev.n - 1) % 5 !== 0) banner('WAVE ' + ev.n);
       if (ev.n >= 15 && addOnce(save.links, 'trigger')) store(save);
       if (ev.n >= 16 && addOnce(save.links, 'flu-pneu')) store(save);
       break;
-    case 'zone': banner(ZONES[ev.z].name, ZONES[ev.z].line); break;
-    case 'banner': toast(ev.text, ev.bad ? 'bad' : ''); break;
+    case 'zone': if (ev.z > 0) view.intro = { kind: 'zone', t: 0, d: 2, z: ev.z, id: ZONE_FOE[ev.z] }; break;
+    case 'banner': ticker(ev.text, ev.bad ? 'bad' : ''); break;
     case 'kill':
       if (ev.cardId) {
         const c = CARDS.find(x => x.id === ev.cardId);
-        if (c) { toast(`<b>오답 처치</b>${c.q} → ${c.a[0]}`); delete save.wrong[c.id]; store(save); }
+        if (c) { ticker(`<b>오답 처치</b>${c.q} → ${c.a[0]}`); delete save.wrong[c.id]; store(save); }
       }
       break;
     case 'resist': banner('내성균 등장', '필요 없이 쓴 항생제가 내성균을 키웠다', 'boss'); break;
     case 'abx':
-      if (ev.ok) toast(`<b>투여</b>세균 ${ev.n}마리에 적중`);
-      else toast(`<b>오남용 ${ev.misuse}/3</b>세균이 없는데 항생제를 썼다. 바이러스에는 듣지 않는다.`, 'bad');
+      if (ev.ok) ticker(`<b>투여</b>세균 ${ev.n}마리에 적중`);
+      else ticker(`<b>오남용 ${ev.misuse}/3</b>세균이 없는데 항생제를 썼다. 바이러스에는 듣지 않는다`, 'bad');
       break;
-    case 'over': overAt = performance.now(); break;
+    case 'over': overAt = performance.now(); clearSel(); break;
   }
 }
 
 function openNeed(s: Sim): void {
+  clearSel();
   if (s.need === 'desk') {
     const card = pickCard(save, deskTurn++);
     showDesk(card, ok => {
@@ -200,10 +220,20 @@ function openNeed(s: Sim): void {
   }
 }
 
+function coach(s: Sim): void {
+  let html = '', act = false;
+  if (!view.intro && cardMode === '') {
+    if (s.cells.some(c => !!c && c.n === 3 && UNIT[c.id].tier < 3)) { html = '▲ 모두 합성'; act = true; }
+    else if (s.summons === 0) html = '아래 <b>소환</b>을 눌러 유닛을 뽑자';
+    else if (s.wave <= 2) html = '유닛이나 적을 <b>누르면</b> 상성이 보인다';
+    else if (s.wave <= 4) html = '데스크 콜을 맞히면 코인으로 <b>뽑기</b>';
+  }
+  if (html !== coachKey) { coachKey = html; const c = $('#coach'); c.innerHTML = html; c.classList.toggle('act', act); }
+}
 function hud(s: Sim): void {
-  const w = WAVES[Math.max(0, s.wave - 1)], bossOn = !!w.boss && s.bossAlive;
-  setText('wv', 'W ' + s.wave + '/' + WAVES.length);
-  setText('zn', bossOn ? '남은 시간 ' + Math.max(0, Math.ceil(s.waveDur - s.waveT)) + '초' : ZONES[Math.floor(Math.max(0, s.wave - 1) / 5)].name);
+  const w = WAVES[Math.max(0, s.wave - 1)], bossOn = !!w.boss && s.bossAlive && s.wave > 0;
+  setText('wv', s.wave ? 'W' + s.wave : '진입');
+  setText('zn', bossOn ? '보스 ' + Math.max(0, Math.ceil(s.waveDur - s.waveT)) + '초' : ZONES[Math.floor(Math.max(0, s.wave - 1) / 5)].name);
   setText('gd', String(s.gold)); setText('cn', String(s.coins));
   const tm = $('#tm');
   tm.style.width = Math.min(100, (s.waveT / Math.max(1, s.waveDur)) * 100).toFixed(1) + '%';
@@ -211,15 +241,19 @@ function hud(s: Sim): void {
   const cap = capOf(s), n = s.enemies.length, ratio = n / cap, gg = $('#gg');
   gg.style.width = Math.min(100, ratio * 100).toFixed(1) + '%';
   gg.className = ratio > 0.75 ? 'hot' : ratio > 0.5 ? 'warm' : '';
-  const hasAbx = count(s, 'abx') > 0;
-  setText('ggt', '증상 ' + n + '/' + cap + (hasAbx || s.misuse > 0 ? ' · 오남용 ' + '●'.repeat(s.misuse) + '○'.repeat(3 - s.misuse) : ''));
-  setText('sumc', summonCost(s) + ' G'); setText('gamc', '코인 ' + s.coins);
-  $('#b-sum').classList.toggle('poor', s.gold < summonCost(s));
+  setText('ggt', '증상 ' + n + '/' + cap);
+  setText('sumc', String(summonCost(s)));
+  const sb = $('#b-sum');
+  sb.classList.toggle('poor', s.gold < summonCost(s));
+  sb.classList.toggle('pulse', s.summons === 0);
   $('#b-gam').classList.toggle('glow', s.coins > 0);
   $('#gdw').classList.toggle('bump', view.goldBump > 0);
+  const hasAbx = count(s, 'abx') > 0, mis = $('#mis');
+  mis.classList.toggle('hidden', !hasAbx && s.misuse === 0);
+  setText('mis', '오남용 ' + '●'.repeat(s.misuse) + '○'.repeat(3 - s.misuse));
   const ab = $('#abx');
   ab.classList.toggle('hidden', !hasAbx);
-  if (hasAbx) { setText('abx', s.abxCd > 0 ? '항생제 ' + Math.ceil(s.abxCd) + '초' : '항생제 투여'); ab.classList.toggle('wait', s.abxCd > 0); }
+  if (hasAbx) { setText('abxt', s.abxCd > 0 ? Math.ceil(s.abxCd) + '초' : '투여'); ab.classList.toggle('wait', s.abxCd > 0); }
   setText('spd', '×' + speed);
   $('#snd').classList.toggle('on', !save.muted);
   $('#pau').classList.toggle('on', userPaused);
@@ -227,22 +261,22 @@ function hud(s: Sim): void {
 
 function startRun(): void {
   sim = newSim((Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0);
-  view = newView(); deskTurn = 0; userPaused = false; overAt = 0; infoMode = 'tip'; infoKey = '';
-  startWave(sim);
-  refreshInfo();
+  view = newView(); deskTurn = 0; userPaused = false; overAt = 0; runSeen = new Set(); tickQ.length = 0;
+  clearSel();
+  pendingStart = true;
+  view.intro = { kind: 'run', t: 0, d: 3.4, z: 0, id: '' };
 }
-function title(): void {
-  showTitle(save, () => { if (save.runs === 0) showOpening(startRun); else startRun(); }, () => showNotebook(save, title));
-}
+function title(): void { showTitle(save, startRun, () => showNotebook(save, title)); }
 
-let last = performance.now(), infoT = 0;
+let last = performance.now(), slowT = 0;
 function frame(now: number): void {
   const real = Math.min(0.05, Math.max(0, (now - last) / 1000));
   last = now;
-  const frozen = modalOpen() || userPaused;
+  const frozen = modalOpen() || userPaused || !!view.intro;
   if (sim) {
     const s = sim;
-    if (!frozen) {
+    if (pendingStart && !view.intro && !modalOpen()) { pendingStart = false; startWave(s); }
+    if (!frozen && !pendingStart) {
       if (view.stop > 0) view.stop -= real;
       else {
         let dt = real;
@@ -252,16 +286,20 @@ function frame(now: number): void {
       if (s.need) openNeed(s);
       else if (s.over && overAt && now - overAt > 1500) {
         overAt = 0;
-        showDeadline(s, save, again => { sim = null; view = newView(); $('#info').innerHTML = ''; infoKey = ''; if (again) startRun(); else title(); });
+        showDeadline(s, save, again => { sim = null; view = newView(); clearSel(); coachKey = ''; $('#coach').innerHTML = ''; if (again) startRun(); else title(); });
       }
     }
     for (const ev of s.events) { feed(view, ev); onEvent(ev); }
     s.events.length = 0;
     hud(s);
-    infoT += real;
-    if (infoT > 0.3) { infoT = 0; refreshInfo(); }
+    slowT += real;
+    if (slowT > 0.25) { slowT = 0; coach(s); if (view.sel >= 0) refreshSel(); }
   }
-  draw(g, sim, view, frozen ? 0 : real, scale);
+  if (now > tickUntil) {
+    const el = $('#ticker'), n = tickQ.shift();
+    if (n) { el.innerHTML = n.html; el.className = 'show ' + n.cls; tickUntil = now + 2300; } else if (el.className) el.className = '';
+  }
+  draw(g, sim, view, frozen ? 0 : real * (view.stop > 0 ? 0 : 1), real, L);
   requestAnimationFrame(frame);
 }
 
@@ -269,4 +307,4 @@ resize();
 title();
 requestAnimationFrame(frame);
 // Debug hook for smoke tests.
-(window as unknown as Record<string, unknown>).__bd = { sim: () => sim, view: () => view, save, tick, summon: doSummon, mergeAll, abx: doAbx, unitIcon, enemyIcon };
+(window as unknown as Record<string, unknown>).__bd = { sim: () => sim, view: () => view, layout: () => L, save, tick, summon: doSummon, mergeAll, abx: doAbx, unitIcon, enemyIcon, mapSprite };
