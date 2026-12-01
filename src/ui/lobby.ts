@@ -1,101 +1,129 @@
-// Home screen in the style of random-defense lobbies: a top bar, the tab's content, a bottom tab bar.
-// Adding content later means adding an entry to TABS and a render function.
-import { TIER_NAME, UNIT } from '../data/defs';
-import { ACCS, ATTEND, CHEST_PRICE, RARITY, RARITY_COLOR, RARITY_W, SKIN_MAX_LV, STAGE, STAGES, STAT_NAME, type SkinDef } from '../data/meta';
+// Home screen in the style of random-defense lobbies: one screen with the stage road, the reporter and a big start button.
+// Everything else (attendance, chests, skins, notebook) is a small side button that opens a panel.
+// New content later = one SIDES entry and one panel function.
+import { ENEMY, TIER_NAME, UNIT, WAVES } from '../data/defs';
+import { ACCS, ATTEND, CHEST_PRICE, RARITY, RARITY_COLOR, RARITY_W, SKIN_MAX_LV, STAGE, STAGES, STAT_NAME, type SkinDef, type StageDef } from '../data/meta';
 import { attend, buyChest, canAttend, dayKey, equip, equippedAcc, openChest, simMods, skinValue, stageSkins } from '../core/meta';
-import { sfx, unlockAudio } from '../view/audio';
-import { uiIcon, unitIcon } from '../view/sprites';
+import { setMuted, sfx, unlockAudio } from '../view/audio';
+import { enemyIcon, uiIcon, unitIcon } from '../view/sprites';
 import { pct, revealChest } from './chest';
 import { $, on } from './dom';
 import { notebookInto } from './panels';
 import { RANKS, rankOf, store, type Save } from './store';
 
-interface Tab { id: string; name: string; icon: string; }
-const TABS: Tab[] = [
-  { id: 'shop', name: '상자', icon: 'chest' }, { id: 'skins', name: '꾸미기', icon: 'ribbon' }, { id: 'battle', name: '전투', icon: 'swords' },
-  { id: 'note', name: '수첩', icon: 'book' }, { id: 'attend', name: '출석', icon: 'cal' },
+interface Side { id: string; name: string; icon: string; side: 'left' | 'right'; col: string; }
+const SIDES: Side[] = [
+  { id: 'attend', name: '출석', icon: 'cal', side: 'left', col: '#7fdcca' },
+  { id: 'shop', name: '상자', icon: 'chest', side: 'left', col: '#f6c453' },
+  { id: 'skins', name: '꾸미기', icon: 'ribbon', side: 'right', col: '#ff9fc2' },
+  { id: 'note', name: '수첩', icon: 'book', side: 'right', col: '#8fb0ff' },
 ];
+const TITLES: Record<string, [string, string]> = {
+  attend: ['출석 체크', 'cal'], shop: ['상자', 'chest'], skins: ['꾸미기', 'ribbon'], note: ['취재수첩', 'book'], stage: ['단계 선택', 'swords'], menu: ['설정', 'book'],
+};
 
 let root: HTMLElement, save: Save, onStart: () => void;
-let tab = 'battle', unitSel = '', stageIx = 0, busy = false, attendMsg = '';
+let panel = '', unitSel = '', busy = false, attendMsg = '';
 const fmt = (n: number): string => Math.round(n).toLocaleString('ko-KR');
 
 export function initLobby(host: HTMLElement, s: Save, start: () => void): void {
   root = host; save = s; onStart = start;
-  root.innerHTML = `<div class='lb-top'></div><main class='lb-main'></main>
-    <nav class='lb-nav'>${TABS.map(t => `<button class='lb-tab ${t.id === 'battle' ? 'mid' : ''}' data-t='${t.id}'><img src='${uiIcon(t.icon)}' alt=''><span>${t.name}</span><i class='dotr hidden'></i></button>`).join('')}</nav>
-    <div class='lb-reveal hidden'></div>`;
+  root.innerHTML = `<div class='home'></div><div class='lb-panel hidden'></div><div class='lb-reveal hidden'></div>`;
   root.addEventListener('pointerdown', () => unlockAudio());
-  on(root, '.lb-tab', b => { go(b.dataset.t || 'battle'); sfx('click'); });
 }
 
 export function showLobby(): void {
   root.classList.remove('hidden');
-  stageIx = Math.max(0, STAGES.findIndex(st => st.id === save.stage));
-  go(canAttend(save, dayKey(new Date())) ? 'attend' : 'battle');
-}
-export function hideLobby(): void { root.classList.add('hidden'); }
-
-function go(id: string): void {
-  tab = id;
+  panel = '';
   render();
-  if (id === 'skins' && save.newSkins.length) { save.newSkins = []; store(save); badges(); }
+  if (canAttend(save, dayKey(new Date()))) openPanel('attend'); // like a lobby login popup
+  else renderPanel(true);
 }
+export function hideLobby(): void { root.classList.add('hidden'); panel = ''; renderPanel(true); }
 
+function curStage(): StageDef { const st = STAGE[save.stage]; return st && st.open ? st : STAGES[0]; }
+function bestWave(id: string): number { return Math.max(save.bestWave[id] || 0, id === 'airway' ? save.best : 0); }
 function chestCount(): number { return Object.values(save.chests).reduce((a, b) => a + b, 0); }
+function dots(): Record<string, boolean> { return { attend: canAttend(save, dayKey(new Date())), shop: chestCount() > 0, skins: save.newSkins.length > 0 }; }
 
-function badges(): void {
-  const on2: Record<string, boolean> = { attend: canAttend(save, dayKey(new Date())), shop: chestCount() > 0, skins: save.newSkins.length > 0 };
-  root.querySelectorAll<HTMLElement>('.lb-tab').forEach(b => { b.classList.toggle('on', b.dataset.t === tab); b.querySelector('.dotr')!.classList.toggle('hidden', !on2[b.dataset.t || '']); });
-}
-
-function topBar(): string {
-  const r = rankOf(save.xp), prev = RANKS.filter(x => save.xp >= x[0]).pop()![0], k = r.next ? (save.xp - prev) / (r.next - prev) : 1;
-  return `<div class='lb-prof'><img class='pix' src='${unitIcon('cilia', equippedAcc(save).cilia || '')}' alt=''><div><b>${r.name}</b><i class='xp'><em style='width:${Math.round(k * 100)}%'></em></i><small>XP ${fmt(save.xp)}${r.next ? ' / ' + fmt(r.next) : ''}</small></div></div>
-    <div class='lb-cur'><span class='pill'><img src='${uiIcon('money')}' alt=''><b>${fmt(save.money)}</b></span><span class='pill'><img src='${uiIcon('chest')}' alt=''><b>${chestCount()}</b></span></div>`;
+/** Up to two units walk behind the reporter: the highest-tier ones wearing a skin, or a default pair. */
+function followers(st: StageDef): string[] {
+  const worn = Object.keys(equippedAcc(save)).filter(id => st.units.includes(id)).sort((a, b) => UNIT[b].tier - UNIT[a].tier);
+  return worn.concat(['cilia', 'macro'].filter(id => st.units.includes(id) && !worn.includes(id))).slice(0, 2);
 }
 
 function render(): void {
-  $('.lb-top', root).innerHTML = topBar();
-  badges();
-  const main = $('.lb-main', root);
-  main.scrollTop = 0;
-  if (tab === 'skins') skins(main);
-  else if (tab === 'shop') shop(main);
-  else if (tab === 'note') { main.innerHTML = `<div class='lb-card nbcard'><h3>취재수첩</h3><div class='nb'></div></div>`; notebookInto($('.nb', main), save); }
-  else if (tab === 'attend') attendTab(main);
-  else battle(main);
+  const st = curStage(), acc = equippedAcc(save), bw = bestWave(st.id), clears = save.clears[st.id] || 0, d = dots();
+  const r = rankOf(save.xp), prev = RANKS.filter(x => save.xp >= x[0]).pop()![0], k = r.next ? (save.xp - prev) / (r.next - prev) : 1;
+  const pos = (w: number): number => 4 + (Math.max(0, Math.min(20, w)) / 20) * 82; // % from the bottom of the track
+  const heroW = Math.min(window.innerHeight < 560 ? 13 : 15, clears ? 20 : bw), next = STAGES[STAGES.indexOf(st) + 1];
+  const bosses = WAVES.map((w, i) => ({ w: i + 1, id: w.boss })).filter(x => !!x.id);
+  const side = (where: 'left' | 'right'): string => SIDES.filter(s => s.side === where).map(s => `<button class='sbtn' data-p='${s.id}' style='--bc:${s.col}'><img src='${uiIcon(s.icon)}' alt=''><span>${s.name}</span>${d[s.id] ? `<i class='dotr'></i>` : ''}${s.id === 'shop' && chestCount() ? `<em class='cnt'>${chestCount()}</em>` : ''}</button>`).join('');
+  $('.home', root).innerHTML = `
+    <div class='road' style='--sc:${st.color}'></div>
+    <div class='hm-top'>
+      <div class='hm-prof'><img class='pix' src='${unitIcon('reporter')}' alt=''><div><b>${r.name}</b><i class='xp'><em style='width:${Math.round(k * 100)}%'></em></i><small>XP ${fmt(save.xp)}${r.next ? ' / ' + fmt(r.next) : ''}</small></div></div>
+      <div class='hm-cur'><span class='pill'><img src='${uiIcon('money')}' alt=''><b>${fmt(save.money)}</b></span><span class='pill'><img src='${uiIcon('chest')}' alt=''><b>${chestCount()}</b></span><button class='hm-menu' aria-label='설정'>≡</button></div>
+    </div>
+    <div class='track'>
+      ${[5, 10, 15, 20].map(w => `<span class='mk' style='bottom:${pos(w)}%'>${w}</span>`).join('')}
+      ${bosses.map(b => `<img class='hm-boss ${bw >= b.w || clears ? 'beat' : ''}' style='bottom:${pos(b.w)}%' src='${enemyIcon(b.id, ENEMY[b.id].r)}' alt='${ENEMY[b.id].name}'>`).join('')}
+      <div class='clear' style='bottom:${pos(20)}%'><small>클리어 보상</small><img src='${uiIcon('chest')}' alt=''><b>${st.name} 상자</b>${clears ? `<i class='ok'><img src='${uiIcon('check')}' alt=''>${clears}회</i>` : `<i class='lk'><img src='${uiIcon('lock')}' alt=''></i>`}</div>
+      ${next ? `<div class='gate'><img src='${uiIcon('lock')}' alt=''>STAGE ${next.n} · ${next.name}<em>${next.open ? '' : '준비 중'}</em></div>` : ''}
+      <div class='hero' style='bottom:${pos(heroW)}%'>${followers(st).map((id, i) => `<img class='pix fl f${i}' src='${unitIcon(id, acc[id] || '')}' alt=''>`).join('')}<img class='pix rep' src='${unitIcon('reporter')}' alt=''></div>
+    </div>
+    <div class='side left'>${side('left')}</div>
+    <div class='side right'>${side('right')}</div>
+    <div class='best'><small>${st.name} 최고 웨이브</small><b>${clears ? 20 : bw}</b><em>${save.bestScore[st.id] ? '최고 ' + fmt(save.bestScore[st.id]) + '점' : '도전해 보자'}</em></div>
+    <button class='pick'>${st.n}단계 · 단계 선택</button>
+    <button class='hm-start primary'><b>취재 시작</b><small>${st.n}단계 ${st.name}</small></button>`;
+  const home = $('.home', root);
+  on(home, '.sbtn', b => openPanel(b.dataset.p || ''));
+  on(home, '.pick', () => openPanel('stage'));
+  on(home, '.hm-menu', () => openPanel('menu'));
+  on(home, '.hm-start', () => { if (!curStage().open) return; save.stage = curStage().id; store(save); sfx('ok'); hideLobby(); onStart(); });
 }
 
-function battle(main: HTMLElement): void {
-  const st = STAGES[stageIx], acc = equippedAcc(save), today = canAttend(save, dayKey(new Date())), chests = chestCount();
-  const parade = [0, 1, 2, 3, 4].map(z => st.units.find(id => UNIT[id] && UNIT[id].tier === z)).filter((id): id is string => !!id);
-  main.innerHTML = `<div class='lb-battle'>
-    <div class='logo'><small>코로 들어간 건강기자</small><h1>몸속 <span>디펜스</span></h1></div>
-    <div class='stage' style='--sc:${st.color}'>
-      <button class='st-nav prev' ${stageIx === 0 ? 'disabled' : ''} aria-label='이전 단계'>‹</button>
-      <div class='st-body ${st.open ? '' : 'locked'}'>
-        <small>STAGE ${st.n}</small><b>${st.name}</b><span>${st.sub}</span>
-        <div class='parade'>${st.open ? parade.map((id, i) => `<img class='pix t${UNIT[id].tier}' style='animation-delay:${i * 0.15}s' src='${unitIcon(id, acc[id] || '')}' alt=''>`).join('') : `<div class='qm'>?</div>`}</div>
-        <p class='st-rec'>${st.open ? `최고 ${save.bestScore[st.id] ? fmt(save.bestScore[st.id]) + '점' : '기록 없음'} · 클리어 ${save.clears[st.id] || 0}회` : '준비 중인 단계'}</p>
-      </div>
-      <button class='st-nav next' ${stageIx === STAGES.length - 1 ? 'disabled' : ''} aria-label='다음 단계'>›</button>
-    </div>
-    <div class='st-dots'>${STAGES.map((s, i) => `<i class='${i === stageIx ? 'on' : ''} ${s.open ? '' : 'lock'}'></i>`).join('')}</div>
-    <button class='go-battle primary' ${st.open ? '' : 'disabled'}>${st.open ? '취재 시작' : '준비 중'}</button>
-    <div class='quick'>${today ? `<button class='q-att'><img src='${uiIcon('cal')}' alt=''>오늘 출석 보상</button>` : ''}${chests ? `<button class='q-chest'><img src='${uiIcon('chest')}' alt=''>상자 ${chests}개 열기</button>` : ''}</div>
-    <p class='credit'>제작 진우주 · 의학 내용은 전문가 검수 전의 학습용 초안입니다</p>
-  </div>`;
-  const move = (d: number): void => {
-    stageIx = Math.max(0, Math.min(STAGES.length - 1, stageIx + d));
-    if (STAGES[stageIx].open) { save.stage = STAGES[stageIx].id; store(save); }
-    sfx('click'); render();
-  };
-  on(main, '.prev', () => move(-1));
-  on(main, '.next', () => move(1));
-  on(main, '.go-battle', () => { if (!st.open) return; save.stage = st.id; store(save); hideLobby(); onStart(); });
-  on(main, '.q-att', () => go('attend'));
-  on(main, '.q-chest', () => go('shop'));
+function openPanel(id: string): void {
+  if (!TITLES[id]) return;
+  panel = id;
+  if (id === 'skins' && save.newSkins.length) { save.newSkins = []; store(save); render(); }
+  renderPanel(true);
+  sfx('click');
+}
+function closePanel(): void { panel = ''; renderPanel(true); render(); }
+/** Re-draws the home screen and the open panel after something changed inside it. */
+function refresh(): void { render(); renderPanel(false); }
+
+function renderPanel(fresh: boolean): void {
+  const host = $('.lb-panel', root);
+  if (!panel) { host.classList.add('hidden'); host.innerHTML = ''; return; }
+  const old = host.querySelector<HTMLElement>('.lp-body'), keep = !fresh && old ? old.scrollTop : 0, [title, icon] = TITLES[panel];
+  host.innerHTML = `<div class='lp-sheet'><header><img src='${uiIcon(icon)}' alt=''><b>${title}</b><button class='lp-x' aria-label='닫기'>×</button></header><div class='lp-body'></div></div>`;
+  host.classList.remove('hidden');
+  const b = $('.lp-body', host);
+  if (panel === 'shop') shop(b);
+  else if (panel === 'skins') skins(b);
+  else if (panel === 'note') notebookInto(b, save);
+  else if (panel === 'attend') attendTab(b);
+  else if (panel === 'stage') stagePick(b);
+  else menu(b);
+  b.scrollTop = keep;
+  $('.lp-x', host).addEventListener('click', closePanel);
+  host.onclick = e => { if (e.target === host) closePanel(); };
+}
+
+function stagePick(b: HTMLElement): void {
+  const cur = curStage().id;
+  b.innerHTML = `<div class='sp-list'>${STAGES.map(s => `<button class='sp ${s.id === cur ? 'on' : ''} ${s.open ? '' : 'lock'}' data-s='${s.id}' style='--sc:${s.color}' ${s.open ? '' : 'disabled'}>
+    <b>${s.n}</b><div><strong>${s.name}</strong><small>${s.open ? '최고 웨이브 ' + bestWave(s.id) + (save.clears[s.id] ? ' · 클리어 ' + save.clears[s.id] + '회' : '') : s.sub + ' · 준비 중'}</small></div>${s.open ? '' : `<img src='${uiIcon('lock')}' alt=''>`}</button>`).join('')}</div>`;
+  on(b, '.sp', x => { const s = STAGE[x.dataset.s || '']; if (!s || !s.open) return; save.stage = s.id; store(save); closePanel(); });
+}
+
+function menu(b: HTMLElement): void {
+  b.innerHTML = `<div class='mn'><button class='mn-snd'>${save.muted ? '소리 켜기' : '소리 끄기'}</button>
+    <p class='hint'>몸속 디펜스 · 제작 진우주</p><p class='hint'>의학 내용은 전문가 검수 전의 학습용 초안입니다. 진행 기록은 이 브라우저에 저장됩니다.</p></div>`;
+  on(b, '.mn-snd', () => { save.muted = !save.muted; setMuted(save.muted); store(save); refresh(); });
 }
 
 function skinRow(s: SkinDef): string {
@@ -107,30 +135,27 @@ function skinRow(s: SkinDef): string {
 }
 
 function skins(main: HTMLElement): void {
-  const st = STAGE[save.stage] && STAGE[save.stage].open ? STAGE[save.stage] : STAGES[0], pool = stageSkins(st.id), acc = equippedAcc(save), mods = simMods(save);
+  const st = curStage(), pool = stageSkins(st.id), acc = equippedAcc(save), mods = simMods(save);
   if (!st.units.includes(unitSel)) unitSel = st.units[0];
   const u = UNIT[unitSel], mine = pool.filter(s => s.unit === unitSel), owned = pool.filter(s => save.skins[s.id]).length;
-  const fresh = new Set(save.newSkins.map(id => id.split('.')[0]));
-  const boosted = Object.keys(mods.mods).length;
   main.innerHTML = `<div class='lb-card'>
-    <div class='sk-head'><h3>꾸미기 · ${st.name}</h3><small>수집 ${owned}/${pool.length}</small></div>
+    <div class='sk-head'><h3>${st.name} 스킨</h3><small>수집 ${owned}/${pool.length}</small></div>
     <div class='sk-sel'><div class='sk-preview'><img class='pix' src='${unitIcon(unitSel, acc[unitSel] || '')}' alt=''></div>
       <div><b><span class='tier t${u.tier}'>${TIER_NAME[u.tier]}</span> ${u.name}</b><small>${u.plain}</small></div></div>
     <ul class='sk-list'>${mine.map(skinRow).join('')}</ul>
     <div class='sk-grid'>${st.units.map(id => {
       const all = pool.filter(s => s.unit === id), have = all.filter(s => save.skins[s.id]).length;
-      return `<button class='sk-u ${id === unitSel ? 'on' : ''}' data-u='${id}'><img class='pix' src='${unitIcon(id, acc[id] || '')}' alt=''><small>${UNIT[id].name}</small><i>${have}/${all.length}</i>${fresh.has(id) ? `<em>NEW</em>` : ''}</button>`;
+      return `<button class='sk-u ${id === unitSel ? 'on' : ''}' data-u='${id}'><img class='pix' src='${unitIcon(id, acc[id] || '')}' alt=''><small>${UNIT[id].name}</small><i>${have}/${all.length}</i></button>`;
     }).join('')}</div>
-    <p class='sk-bonus'>장착 효과 · 유닛 ${boosted}종 강화${mods.allDmg ? ' · 모든 유닛 피해 +' + pct(mods.allDmg) : ''}</p>
+    <p class='sk-bonus'>장착 효과 · 유닛 ${Object.keys(mods.mods).length}종 강화${mods.allDmg ? ' · 모든 유닛 피해 +' + pct(mods.allDmg) : ''}</p>
     <p class='hint'>${st.name} 스킨은 ${st.name} 상자에서만 나온다. 같은 스킨이 또 나오면 레벨이 오르고(최대 Lv.${SKIN_MAX_LV}), 그 뒤로는 원고료가 된다.</p>
   </div>`;
-  on(main, '.sk-u', b => { unitSel = b.dataset.u || unitSel; sfx('click'); render(); });
-  on(main, '.sk-eq', b => { if (equip(save, b.dataset.s || '')) { store(save); sfx('ok'); render(); } });
+  on(main, '.sk-u', b => { unitSel = b.dataset.u || unitSel; sfx('click'); refresh(); });
+  on(main, '.sk-eq', b => { if (equip(save, b.dataset.s || '')) { store(save); sfx('ok'); refresh(); } });
 }
 
 function shop(main: HTMLElement): void {
-  const open = STAGES.filter(s => s.open);
-  main.innerHTML = `<div class='lb-shop'>${open.map(st => {
+  main.innerHTML = STAGES.filter(s => s.open).map(st => {
     const n = save.chests[st.id] || 0, pool = stageSkins(st.id), owned = pool.filter(s => save.skins[s.id]).length;
     return `<div class='lb-card chest-card' style='--sc:${st.color}'>
       <div class='cc-top'><img class='bigchest ${n ? 'wiggle' : ''}' src='${uiIcon('chest')}' alt=''>
@@ -139,11 +164,10 @@ function shop(main: HTMLElement): void {
       <div class='rowbtn'><button class='cc-open primary' data-s='${st.id}' ${n ? '' : 'disabled'}>열기</button>
         <button class='cc-buy' data-s='${st.id}' ${save.money >= CHEST_PRICE ? '' : 'disabled'}><img src='${uiIcon('money')}' alt=''>${CHEST_PRICE}에 사기</button></div>
     </div>`;
-  }).join('')}
-    <div class='lb-card soon'>${STAGES.filter(s => !s.open).map(s => `<span><img src='${uiIcon('chest')}' alt=''>${s.name} 상자 · 준비 중</span>`).join('')}</div>
-    <p class='hint'>상자는 단계를 클리어하면 1개, 출석으로도 얻는다. 판마다 점수만큼 원고료를 받아 상자를 살 수 있다.</p></div>`;
+  }).join('') + `<div class='lb-card soon'>${STAGES.filter(s => !s.open).map(s => `<span><img src='${uiIcon('chest')}' alt=''>${s.name} 상자 · 준비 중</span>`).join('')}</div>
+    <p class='hint'>상자는 단계를 클리어하면 1개, 출석으로도 얻는다. 판마다 점수만큼 원고료를 받아 상자를 살 수 있다.</p>`;
   on(main, '.cc-open', b => openOne(b.dataset.s || ''));
-  on(main, '.cc-buy', b => { if (buyChest(save, b.dataset.s || '')) { store(save); sfx('ok'); render(); } });
+  on(main, '.cc-buy', b => { if (buyChest(save, b.dataset.s || '')) { store(save); sfx('ok'); refresh(); } });
 }
 
 function openOne(stage: string): void {
@@ -154,7 +178,7 @@ function openOne(stage: string): void {
   busy = true;
   const host = $('.lb-reveal', root);
   host.classList.remove('hidden');
-  revealChest(host, res, () => { host.classList.add('hidden'); busy = false; render(); });
+  revealChest(host, res, () => { host.classList.add('hidden'); busy = false; refresh(); });
 }
 
 function untilMidnight(): string {
@@ -166,10 +190,10 @@ function attendTab(main: HTMLElement): void {
   const today = dayKey(new Date()), can = canAttend(save, today), c = save.attendCount, L = ATTEND.length;
   const checked = can ? c % L : ((c - 1) % L) + 1;
   main.innerHTML = `<div class='lb-card att'>
-    <h3>출석 체크</h3><p class='hint'>하루 한 번, 들어오기만 하면 보상. 빠진 날이 있어도 이어서 센다 · 누적 ${c}일</p>
+    <p class='hint'>하루 한 번, 들어오기만 하면 보상. 빠진 날이 있어도 이어서 센다 · 누적 ${c}일</p>
     <div class='att-grid'>${ATTEND.map((r, i) => {
       const done = i < checked, now = can && i === c % L;
-      return `<div class='att-d ${done ? 'done' : ''} ${now ? 'now' : ''} ${i === L - 1 ? 'big' : ''}'><small>${i + 1}일</small><img src='${uiIcon(r.chest ? 'chest' : 'money')}' alt=''><b>${r.chest ? '상자 ×' + r.chest : fmt(r.money || 0)}</b>${done ? `<i class='chk'>✓</i>` : ''}</div>`;
+      return `<div class='att-d ${done ? 'done' : ''} ${now ? 'now' : ''} ${i === L - 1 ? 'big' : ''}'><small>${i + 1}일</small><img src='${uiIcon(r.chest ? 'chest' : 'money')}' alt=''><b>${r.chest ? '상자 ×' + r.chest : fmt(r.money || 0)}</b>${done ? `<i class='chk'><img src='${uiIcon('check')}' alt=''></i>` : ''}</div>`;
     }).join('')}</div>
     ${attendMsg ? `<p class='rw good'>${attendMsg}</p>` : ''}
     <button class='att-go primary' ${can ? '' : 'disabled'}>${can ? '오늘 보상 받기' : '내일 다시 오세요 · ' + untilMidnight()}</button>
@@ -180,6 +204,6 @@ function attendTab(main: HTMLElement): void {
     store(save);
     attendMsg = (r.day + 1) + '일째 보상 · ' + (r.reward.chest ? '상자 ' + r.reward.chest + '개' : '원고료 +' + fmt(r.reward.money || 0));
     sfx('gWin', 2);
-    render();
+    refresh();
   });
 }

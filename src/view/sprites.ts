@@ -120,6 +120,16 @@ const UNIT_PAINT: Record<string, UnitPaint> = {
     paintY(g, f, '#ffe27a', '#ffffff');
     px(g, 9, 4, '#7fdcca'); px(g, 8, 5, '#7fdcca'); px(g, 9, 5, '#ffffff'); px(g, 10, 5, '#7fdcca'); px(g, 9, 6, '#7fdcca');
   },
+  // the shrunken health reporter: home-screen hero
+  reporter: (g, f) => {
+    rect(g, 7, 15, 2, 3 - f, '#34405e'); rect(g, 10, 15, 2, 2 + f, '#34405e');
+    rect(g, 5, 10, 9, 6, '#5b8fd6'); rect(g, 5, 10, 9, 1, '#8fb8f0'); rect(g, 9, 11, 1, 5, '#3f6fb8');
+    rect(g, 6, 12, 2, 2, '#ffffff'); px(g, 6, 12, '#e0475a');
+    rect(g, 13, 10 - f, 5, 6, '#fff6ee'); rect(g, 13, 10 - f, 5, 1, '#e0475a'); rect(g, 14, 12 - f, 3, 1, '#b8aeb8'); rect(g, 14, 14 - f, 2, 1, '#b8aeb8');
+    ellipse(g, 9, 6, 4, 4, '#ffd7b8');
+    rect(g, 5, 2, 9, 3, '#5a3a22'); px(g, 5, 5, '#5a3a22'); px(g, 13, 5, '#5a3a22'); px(g, 8, 2, '#7a5232');
+    eyes(g, 7, 5, 3); px(g, 6, 8, '#f39a92'); px(g, 12, 8, '#f39a92'); px(g, 9, 8, '#c4566a');
+  },
   guard: (g, f) => {
     const c = '#6fa6ee';
     rect(g, 3, 3 - f, 13, 8, c); rect(g, 4, 11 - f, 11, 2, c); rect(g, 5, 13 - f, 9, 1, c); rect(g, 6, 14 - f, 7, 1, c); rect(g, 7, 15 - f, 5, 1, c); rect(g, 8, 16 - f, 3, 1, c);
@@ -484,6 +494,8 @@ const ICON_PAINT: Record<string, (g: Ctx) => void> = {
   chest: g => { rr(g, 0, 4, 12, 8, '#9a5a24'); rect(g, 0, 4, 12, 3, '#d9944a'); rect(g, 1, 3, 10, 1, '#e8a85a'); rect(g, 0, 7, 12, 1, '#6a3a14'); rect(g, 2, 4, 1, 8, '#ffd24a'); rect(g, 9, 4, 1, 8, '#ffd24a'); rect(g, 5, 6, 2, 3, '#ffe27a'); px(g, 5, 7, '#7a4a1e'); rect(g, 1, 4, 3, 1, '#ffd8a0'); },
   ribbon: g => { rect(g, 0, 3, 5, 5, '#ff7aa8'); rect(g, 7, 3, 5, 5, '#ff7aa8'); rect(g, 5, 4, 2, 3, '#e0477f'); rect(g, 3, 8, 2, 3, '#e0477f'); rect(g, 7, 8, 2, 3, '#e0477f'); rect(g, 1, 4, 2, 1, '#ffc2d8'); rect(g, 8, 4, 2, 1, '#ffc2d8'); },
   swords: g => { for (let i = 0; i < 8; i++) { px(g, 2 + i, 1 + i, '#e6eef5'); px(g, 9 - i, 1 + i, '#cfd8e2'); } rect(g, 1, 8, 3, 1, '#ffd24a'); rect(g, 8, 8, 3, 1, '#ffd24a'); rect(g, 1, 9, 2, 2, '#9a5a24'); rect(g, 9, 9, 2, 2, '#9a5a24'); },
+  lock: g => { rect(g, 3, 1, 6, 1, '#c9d2da'); rect(g, 2, 2, 1, 4, '#c9d2da'); rect(g, 9, 2, 1, 4, '#c9d2da'); rr(g, 1, 5, 10, 7, '#f2c14e'); rect(g, 1, 5, 10, 2, '#ffe27a'); rect(g, 5, 7, 2, 3, '#7a4a1e'); },
+  check: g => { for (let i = 0; i < 4; i++) rect(g, 1 + i, 5 + i, 2, 2, '#7fdcca'); for (let i = 0; i < 6; i++) rect(g, 5 + i, 8 - i, 2, 2, '#7fdcca'); },
   cal: g => { rr(g, 0, 2, 12, 10, '#fff6ee'); rect(g, 0, 2, 12, 3, '#e0475a'); px(g, 3, 1, '#7a6a7a'); px(g, 8, 1, '#7a6a7a'); for (let r = 0; r < 2; r++) for (let k = 0; k < 4; k++) rect(g, 1 + k * 3, 6 + r * 3, 2, 2, r === 1 && k === 2 ? '#7fdcca' : '#d9cfc4'); },
   money: g => { rr(g, 0, 2, 12, 9, '#7fdcca'); rect(g, 0, 2, 12, 2, '#b8f0e4'); rect(g, 2, 5, 8, 1, '#2f7a6c'); rect(g, 2, 7, 6, 1, '#2f7a6c'); rect(g, 8, 7, 2, 3, '#ffd24a'); },
   merge: g => { rect(g, 0, 8, 3, 3, '#b9c0cc'); rect(g, 9, 8, 3, 3, '#b9c0cc'); rect(g, 4, 8, 4, 3, '#6fb3f2'); rect(g, 5, 0, 2, 1, '#ffe27a'); rect(g, 4, 1, 4, 1, '#ffe27a'); rect(g, 3, 2, 6, 1, '#ffe27a'); rect(g, 5, 3, 2, 4, '#f2c14e'); rect(g, 5, 3, 1, 4, '#ffe27a'); },

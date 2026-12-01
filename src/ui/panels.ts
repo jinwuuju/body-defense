@@ -164,6 +164,7 @@ export function showDeadline(sim: Sim, save: Save, done: (again: boolean) => voi
   const money = moneyFor(sc.total), best0 = save.bestScore[stage] || 0, newBest = sc.total > best0;
   save.money += money;
   if (newBest) save.bestScore[stage] = sc.total;
+  save.bestWave[stage] = Math.max(save.bestWave[stage] || 0, wave);
   if (win) { save.chests[stage] = (save.chests[stage] || 0) + 1; save.clears[stage] = (save.clears[stage] || 0) + 1; }
   store(save);
   const accs = equippedAcc(save), total = Math.max(1, sim.dmgTotal);
@@ -176,7 +177,7 @@ export function showDeadline(sim: Sim, save: Save, done: (again: boolean) => voi
       <details class='parts'><summary>점수 내역</summary><ul>${sc.parts.map(p => `<li><span>${p[0]}</span><b>${fmt(p[1])}</b></li>`).join('')}</ul></details>
       <h4 class='dmgh'>누적 피해 <b>${fmt(sim.dmgTotal)}</b></h4><ul class='dmg'>${rows || `<li class='lock'>기록된 피해가 없다</li>`}</ul>
       <div class='rwd'><span class='pill'><img src='${uiIcon('money')}' alt=''>원고료 <b>+${fmt(money)}</b></span>${win ? `<span class='pill gold'><img src='${uiIcon('chest')}' alt=''>${st.name} 상자 <b>+1</b></span>` : ''}</div>
-      ${win ? `<div class='chestbox'><img class='bigchest' src='${uiIcon('chest')}' alt=''><button class='openc primary'>상자 열기</button></div><div class='rvhost'></div>` : `<p class='hint'>클리어하면 ${st.name} 상자를 얻는다. 원고료를 모아 홈의 상자 탭에서 살 수도 있다.</p>`}
+      ${win ? `<div class='chestbox'><img class='bigchest' src='${uiIcon('chest')}' alt=''><button class='openc primary'>상자 열기</button></div><div class='rvhost'></div>` : `<p class='hint'>클리어하면 ${st.name} 상자를 얻는다. 원고료를 모아 홈의 상자 버튼에서 살 수도 있다.</p>`}
       <ul class='stats'><li>처치 <b>${sim.kills}</b></li><li>최고 콤보 <b>${sim.bestCombo}</b></li><li>데스크 콜 <b>${sim.deskOk}/${sim.deskAll}</b></li><li>신화 <b>${sim.mythics}</b></li><li>오남용 <b>${sim.misuseTotal}</b></li></ul>
       <p class='hint'>판은 끝났지만 기사는 남는다. 본 것으로 마감하자.</p><button class='go primary'>마감하러 가기</button>`, 'deadline');
     countUp($('.cnt', m), sc.total);

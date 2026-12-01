@@ -10,13 +10,13 @@ export interface Save extends Meta {
   articles: Article[]; muted: boolean; speed: number;
   /** one-time on-screen explanations already shown */ tips: string[];
   /** gacha record per tier across runs: tries and hits */ gacha: Record<string, { n: number; ok: number }>;
-  /** selected stage on the home screen, best score and clears per stage */ stage: string; bestScore: Record<string, number>; clears: Record<string, number>;
+  /** selected stage on the home screen, best score and clears per stage */ stage: string; bestScore: Record<string, number>; bestWave: Record<string, number>; clears: Record<string, number>;
 }
 const KEY = 'body-defense.v1';
 
 export function loadSave(): Save {
   const base: Save = { v: 1, runs: 0, best: 0, wins: 0, xp: 0, seenUnits: [], seenEnemies: [], recipes: [], links: [], wrong: {}, card: {}, articles: [], muted: false, speed: 1, tips: [], gacha: {},
-    stage: 'airway', bestScore: {}, clears: {}, money: 0, chests: {}, skins: {}, equip: {}, attendLast: '', attendCount: 0, newSkins: [] };
+    stage: 'airway', bestScore: {}, bestWave: {}, clears: {}, money: 0, chests: {}, skins: {}, equip: {}, attendLast: '', attendCount: 0, newSkins: [] };
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) {
