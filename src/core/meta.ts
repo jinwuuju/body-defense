@@ -9,6 +9,14 @@ export interface ChestResult { skin: SkinDef; lv: number; isNew: boolean; money:
 
 export function stageSkins(stage: string): SkinDef[] { return SKINS.filter(s => s.stage === stage); }
 export function latestStage(): string { return STAGES.filter(s => s.open).pop()!.id; }
+/** A stage can be played once it has content and the stage before it was cleared at least once: the journey goes in order. */
+export function unlocked(id: string, clears: Record<string, number>): boolean {
+  const i = STAGES.findIndex(s => s.id === id);
+  if (i < 0 || !STAGES[i].open) return false;
+  return i === 0 || (clears[STAGES[i - 1].id] || 0) > 0;
+}
+/** Latest stage this player can play. Attendance chests come from it. */
+export function latestUnlocked(clears: Record<string, number>): string { return STAGES.filter(s => unlocked(s.id, clears)).pop()!.id; }
 
 /** Opens one chest of a stage. New skins are equipped if the unit wears nothing; duplicates level up, then turn into money. */
 export function openChest(m: Meta, stage: string, rnd: () => number): ChestResult | null {
@@ -74,13 +82,13 @@ export function equippedAcc(m: Meta): Record<string, string> {
 
 export function dayKey(d: Date): string { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 export function canAttend(m: Meta, today: string): boolean { return m.attendLast !== today; }
-/** Claims today's attendance. Returns the cycle day (0-6) and its reward, or null if already claimed today. */
-export function attend(m: Meta, today: string): { day: number; reward: AttendReward } | null {
+/** Claims today's attendance. Returns the cycle day (0-6) and its reward, or null if already claimed today. Chests go to `stage`. */
+export function attend(m: Meta, today: string, stage = latestStage()): { day: number; reward: AttendReward } | null {
   if (!canAttend(m, today)) return null;
   const day = m.attendCount % ATTEND.length, reward = ATTEND[day];
   m.attendLast = today; m.attendCount++;
   if (reward.money) m.money += reward.money;
-  if (reward.chest) { const st = latestStage(); m.chests[st] = (m.chests[st] || 0) + reward.chest; }
+  if (reward.chest) m.chests[stage] = (m.chests[stage] || 0) + reward.chest;
   return { day, reward };
 }
 

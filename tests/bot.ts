@@ -1,6 +1,6 @@
 // Headless bots used to keep the stage beatable but not trivial.
 // smart: fast and careful (upper bound of a good human), human: slower hands and imperfect answers, dumb: careless.
-import { RECIPES, UNIT } from '../src/data/defs';
+import { UNIT } from '../src/data/defs';
 import { BRIEFS } from '../src/data/desk';
 import { scoreOf } from '../src/core/meta';
 import { abxReady, canCraft, capOf, craft, gamble, merge, newSim, resolveBrief, resolveDesk, rng, sell, startWave, summon, summonCost, tick, upCost, upgrade, useAbx, type SimOpts, type UpFam } from '../src/core/sim';
@@ -44,9 +44,10 @@ export function runBot(seed: number, who: Profile | boolean, opts: SimOpts = {})
       const fams: UpFam[] = ['struct', 'immune', 'med'];
       const f = fams[Math.floor(r() * 3)];
       if (sim.gold >= upCost(sim.up[f]) + (full ? 0 : 160)) upgrade(sim, f);
-      if (abxReady(sim)) { const n = sim.enemies.filter(e => e.def.kind === 'bact').length; if (n >= P.abx) useAbx(sim); }
+      const k = sim.st.skill;
+      if (k && abxReady(sim)) { const n = sim.enemies.filter(e => k.kinds.includes(e.def.kind)).length; if (n >= P.abx) useAbx(sim); }
     }
-    if (P.craftEvery && step % P.craftEvery === 0) for (const rc of RECIPES) if (canCraft(sim, rc)) craft(sim, rc.id);
+    if (P.craftEvery && step % P.craftEvery === 0) for (const rc of sim.st.recipes) if (canCraft(sim, rc)) craft(sim, rc.id);
     sim.events.length = 0;
     tick(sim, 0.05);
     const ratio = sim.enemies.length / capOf(sim);

@@ -1,6 +1,7 @@
 // Real-play QA in headless Chrome: a bot taps the actual buttons and the canvas for a while and reports errors and broken states.
 // 1) npm run build && npx vite preview --host 127.0.0.1 --port 5199
-// 2) npm run qa        (QA_SECS=170, QA_HELP=1 to help runs reach the clear screens, QA_SIZE=393x852x3, CHROME=path)
+// 2) npm run qa        (QA_SECS=170, QA_HELP=1 to help runs reach the clear screens, QA_SIZE=393x852x3, CHROME=path,
+//                       QA_STAGE=stomach to start from a save that has that stage unlocked and selected)
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 
@@ -23,10 +24,14 @@ ws.onmessage = m => {
 const send = (method, params = {}) => new Promise(r => { const i = ++id; wait.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
 const ev = async expr => { const r = (await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true })).result; return r && !r.exceptionDetails ? r.result.value : 'THROW ' + JSON.stringify(r).slice(0, 300); };
 await send('Runtime.enable'); await send('Page.enable');
+if (process.env.QA_STAGE) {
+  const KEY = 'body-defense.v1', seed = JSON.stringify({ stage: process.env.QA_STAGE, clears: { airway: 1 } });
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: 'try { if (!localStorage.getItem(' + JSON.stringify(KEY) + ')) localStorage.setItem(' + JSON.stringify(KEY) + ', ' + JSON.stringify(seed) + '); } catch (e) { /* storage unavailable */ }' });
+}
 await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: DPR, mobile: W < 700 });
 await send('Page.navigate', { url: process.env.QA_URL || 'http://127.0.0.1:5199/' });
 await ev('new Promise(res => { const t = setInterval(() => { if (document.querySelector(\'#lobby .home .hm-start\')) { clearInterval(t); res(1); } }, 100); })');
-console.log('playing ' + secs + 's at ' + W + 'x' + H + (process.env.QA_HELP ? ' with help' : ''));
+console.log('playing ' + secs + 's at ' + W + 'x' + H + (process.env.QA_HELP ? ' with help' : '') + (process.env.QA_STAGE ? ' from stage ' + process.env.QA_STAGE : ''));
 const out = await ev(play);
 console.log(out);
 console.log('page exceptions: ' + (logs.length ? logs.join(' || ') : 'none'));

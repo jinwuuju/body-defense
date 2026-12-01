@@ -1,9 +1,9 @@
 // Home screen in the style of random-defense lobbies: one screen with the stage road, the reporter and a big start button.
 // Everything else (attendance, chests, skins, notebook) is a small side button that opens a panel.
 // New content later = one SIDES entry and one panel function.
-import { ENEMY, TIER_NAME, UNIT, WAVES } from '../data/defs';
+import { ENEMY, TIER_NAME, UNIT, stageOf } from '../data/defs';
 import { ACCS, ATTEND, CHEST_PRICE, RARITY, RARITY_COLOR, RARITY_W, SKIN_MAX_LV, STAGE, STAGES, STAT_NAME, type SkinDef, type StageDef } from '../data/meta';
-import { attend, buyChest, canAttend, dayKey, equip, equippedAcc, openChest, simMods, skinValue, stageSkins } from '../core/meta';
+import { attend, buyChest, canAttend, dayKey, equip, equippedAcc, latestUnlocked, openChest, simMods, skinValue, stageSkins, unlocked } from '../core/meta';
 import { setMuted, sfx, unlockAudio } from '../view/audio';
 import { enemyIcon, uiIcon, unitIcon } from '../view/sprites';
 import { pct, revealChest } from './chest';
@@ -42,16 +42,19 @@ export function showLobby(): void {
 }
 export function hideLobby(): void { root.classList.add('hidden'); panel = ''; renderPanel(true); }
 
-function curStage(): StageDef { const st = STAGE[save.stage]; return st && st.open ? st : STAGES[0]; }
+function curStage(): StageDef { const st = STAGE[save.stage]; return st && unlocked(st.id, save.clears) ? st : STAGES[0]; }
+function isOpen(s: StageDef): boolean { return unlocked(s.id, save.clears); }
+/** Why a stage cannot be played yet. */
+function lockNote(s: StageDef): string { return s.open ? (s.n - 1) + '단계를 클리어하면 열린다' : '준비 중'; }
 function bestWave(id: string): number { return Math.max(save.bestWave[id] || 0, id === 'airway' ? save.best : 0); }
-/** Chests the player can open now (only stages that are open have skins). */
-function chestCount(): number { return STAGES.filter(s => s.open).reduce((a, s) => a + (save.chests[s.id] || 0), 0); }
+/** Chests the player can open now (stages the player has unlocked). */
+function chestCount(): number { return STAGES.filter(isOpen).reduce((a, s) => a + (save.chests[s.id] || 0), 0); }
 function dots(): Record<string, boolean> { return { attend: canAttend(save, dayKey(new Date())), shop: chestCount() > 0, skins: save.newSkins.length > 0 }; }
 
 /** Up to two units walk behind the reporter: the highest-tier ones wearing a skin, or a default pair. */
 function followers(st: StageDef): string[] {
   const worn = Object.keys(equippedAcc(save)).filter(id => st.units.includes(id)).sort((a, b) => UNIT[b].tier - UNIT[a].tier);
-  return worn.concat(['cilia', 'macro'].filter(id => st.units.includes(id) && !worn.includes(id))).slice(0, 2);
+  return worn.concat(stageOf(st.id).followers.filter(id => st.units.includes(id) && !worn.includes(id))).slice(0, 2);
 }
 
 function render(): void {
@@ -59,7 +62,7 @@ function render(): void {
   const r = rankOf(save.xp), prev = (RANKS.filter(x => save.xp >= x[0]).pop() || RANKS[0])[0], k = r.next ? (save.xp - prev) / (r.next - prev) : 1;
   const pos = (w: number): number => 4 + (Math.max(0, Math.min(20, w)) / 20) * 82; // % from the bottom of the track
   const heroW = Math.min(window.innerHeight < 560 ? 13 : 15, clears ? 20 : bw), next = STAGES[STAGES.indexOf(st) + 1];
-  const bosses = WAVES.map((w, i) => ({ w: i + 1, id: w.boss })).filter(x => !!x.id);
+  const bosses = stageOf(st.id).waves.map((w, i) => ({ w: i + 1, id: w.boss })).filter(x => !!x.id);
   const side = (where: 'left' | 'right'): string => SIDES.filter(s => s.side === where).map(s => `<button class='sbtn' data-p='${s.id}' style='--bc:${s.col}'><img src='${uiIcon(s.icon)}' alt=''><span>${s.name}</span>${d[s.id] ? `<i class='dotr'></i>` : ''}${s.id === 'shop' && chestCount() ? `<em class='cnt'>${chestCount()}</em>` : ''}</button>`).join('');
   $('.home', root).innerHTML = `
     <div class='road' style='--sc:${st.color}'></div>
@@ -71,7 +74,7 @@ function render(): void {
       ${[5, 10, 15, 20].map(w => `<span class='mk' style='bottom:${pos(w)}%'>${w}</span>`).join('')}
       ${bosses.map(b => `<img class='hm-boss ${bw >= b.w || clears ? 'beat' : ''}' style='bottom:${pos(b.w)}%' src='${enemyIcon(b.id, ENEMY[b.id].r)}' alt='${ENEMY[b.id].name}'>`).join('')}
       <div class='clear' style='bottom:${pos(20)}%'><small>클리어 보상</small><img src='${uiIcon('chest')}' alt=''><b>${st.name} 상자</b>${clears ? `<i class='ok'><img src='${uiIcon('check')}' alt=''>${clears}회</i>` : `<i class='lk'><img src='${uiIcon('lock')}' alt=''></i>`}</div>
-      ${next ? `<div class='gate'><img src='${uiIcon('lock')}' alt=''>STAGE ${next.n} · ${next.name}<em>${next.open ? '' : '준비 중'}</em></div>` : ''}
+      ${next ? `<div class='gate'><img src='${uiIcon(isOpen(next) ? 'check' : 'lock')}' alt=''>STAGE ${next.n} · ${next.name}<em>${isOpen(next) ? '열림' : next.open ? st.n + '단계 클리어' : '준비 중'}</em></div>` : ''}
       <div class='hero' style='bottom:${pos(heroW)}%'>${followers(st).map((id, i) => `<img class='pix fl f${i}' src='${unitIcon(id, acc[id] || '')}' alt=''>`).join('')}<img class='pix rep' src='${unitIcon('reporter')}' alt=''></div>
     </div>
     <div class='side left'>${side('left')}</div>
@@ -117,9 +120,12 @@ function renderPanel(fresh: boolean): void {
 
 function stagePick(b: HTMLElement): void {
   const cur = curStage().id;
-  b.innerHTML = `<div class='sp-list'>${STAGES.map(s => `<button class='sp ${s.id === cur ? 'on' : ''} ${s.open ? '' : 'lock'}' data-s='${s.id}' style='--sc:${s.color}' ${s.open ? '' : 'disabled'}>
-    <b>${s.n}</b><div><strong>${s.name}</strong><small>${s.open ? '최고 웨이브 ' + bestWave(s.id) + (save.clears[s.id] ? ' · 클리어 ' + save.clears[s.id] + '회' : '') : s.sub + ' · 준비 중'}</small></div>${s.open ? '' : `<img src='${uiIcon('lock')}' alt=''>`}</button>`).join('')}</div>`;
-  on(b, '.sp', x => { const s = STAGE[x.dataset.s || '']; if (!s || !s.open) return; save.stage = s.id; store(save); closePanel(); });
+  b.innerHTML = `<div class='sp-list'>${STAGES.map(s => {
+    const ok = isOpen(s);
+    return `<button class='sp ${s.id === cur ? 'on' : ''} ${ok ? '' : 'lock'}' data-s='${s.id}' style='--sc:${s.color}' ${ok ? '' : 'disabled'}>
+    <b>${s.n}</b><div><strong>${s.name}</strong><small>${ok ? '최고 웨이브 ' + bestWave(s.id) + (save.clears[s.id] ? ' · 클리어 ' + save.clears[s.id] + '회' : '') : s.sub + ' · ' + lockNote(s)}</small></div>${ok ? '' : `<img src='${uiIcon('lock')}' alt=''>`}</button>`;
+  }).join('')}</div>`;
+  on(b, '.sp', x => { const s = STAGE[x.dataset.s || '']; if (!s || !isOpen(s)) return; save.stage = s.id; store(save); closePanel(); });
 }
 
 function menu(b: HTMLElement): void {
@@ -157,7 +163,7 @@ function skins(main: HTMLElement): void {
 }
 
 function shop(main: HTMLElement): void {
-  main.innerHTML = STAGES.filter(s => s.open).map(st => {
+  main.innerHTML = STAGES.filter(isOpen).map(st => {
     const n = save.chests[st.id] || 0, pool = stageSkins(st.id), owned = pool.filter(s => save.skins[s.id]).length;
     return `<div class='lb-card chest-card' style='--sc:${st.color}'>
       <div class='cc-top'><img class='bigchest ${n ? 'wiggle' : ''}' src='${uiIcon('chest')}' alt=''>
@@ -166,7 +172,7 @@ function shop(main: HTMLElement): void {
       <div class='rowbtn'><button class='cc-open primary' data-s='${st.id}' ${n ? '' : 'disabled'}>열기</button>
         <button class='cc-buy' data-s='${st.id}' ${save.money >= CHEST_PRICE ? '' : 'disabled'}><img src='${uiIcon('money')}' alt=''>${CHEST_PRICE}에 사기</button></div>
     </div>`;
-  }).join('') + `<div class='lb-card soon'>${STAGES.filter(s => !s.open).map(s => `<span><img src='${uiIcon('chest')}' alt=''>${s.name} 상자 · 준비 중</span>`).join('')}</div>
+  }).join('') + `<div class='lb-card soon'>${STAGES.filter(s => !isOpen(s)).map(s => `<span><img src='${uiIcon('chest')}' alt=''>${s.name} 상자 · ${s.open ? (s.n - 1) + '단계 클리어 시' : '준비 중'}</span>`).join('')}</div>
     <p class='hint'>상자는 단계를 클리어하면 1개, 출석으로도 얻는다. 판마다 점수만큼 원고료를 받아 상자를 살 수 있다.</p>`;
   on(main, '.cc-open', b => openOne(b.dataset.s || ''));
   on(main, '.cc-buy', b => { if (buyChest(save, b.dataset.s || '')) { store(save); sfx('ok'); refresh(); } });
@@ -201,7 +207,7 @@ function attendTab(main: HTMLElement): void {
     <button class='att-go primary' ${can ? '' : 'disabled'}>${can ? '오늘 보상 받기' : '내일 다시 오세요 · ' + untilMidnight()}</button>
   </div>`;
   on(main, '.att-go', () => {
-    const r = attend(save, today);
+    const r = attend(save, today, latestUnlocked(save.clears));
     if (!r) return;
     store(save);
     attendMsg = (r.day + 1) + '일째 보상 · ' + (r.reward.chest ? '상자 ' + r.reward.chest + '개' : '원고료 +' + fmt(r.reward.money || 0));

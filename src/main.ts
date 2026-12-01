@@ -1,5 +1,5 @@
 import './ui/style.css';
-import { ENEMY, GACHA, QUIPS, RECIPES, TIER_NAME, TIER_SELL, UNIT, WAVES, ZONES } from './data/defs';
+import { ENEMY, GACHA, QUIPS, TIER_NAME, TIER_SELL, UNIT, stageOf, type Recipe } from './data/defs';
 import { BRIEFS, CARDS } from './data/desk';
 import { abxReady, canCraft, capOf, cellAt, cellCenter, count, craft, gamble, merge, move, newSim, resolveBrief, resolveDesk, sell, startWave, summon, summonCost, tick, useAbx, type Ev, type Sim } from './core/sim';
 import { setMuted, sfx, unlockAudio } from './view/audio';
@@ -54,7 +54,6 @@ setIcon('#b-up img', uiIcon('up')); setIcon('#b-gam img', uiIcon('dice')); setIc
 const canvas = $<HTMLCanvasElement>('#cv');
 const g = canvas.getContext('2d')!;
 const save = loadSave();
-const ZONE_FOE = ['', 'cold', 'pollen', 'bact'];
 
 let sim: Sim | null = null;
 let view: View = newView();
@@ -69,11 +68,16 @@ let press: Press | null = null;
 const tickQ: { html: string; cls: string }[] = [];
 setMuted(save.muted);
 
-// Mythic bar: one icon per recipe on the left. It lights up when all three ingredients are on the board; a tap summons.
+// Mythic bar: one icon per recipe of the stage on the left. It lights up when every ingredient is on the board; a tap summons.
 const myth = $('#myth');
-myth.innerHTML = RECIPES.map(r => `<button class='mx' title='${UNIT[r.id].name}'><img alt='' src='${unitIcon(r.id)}'><span class='pips'>${r.needs.map(() => '<i></i>').join('')}</span><em>소환!</em></button>`).join('');
-const mythBtns = Array.from(myth.querySelectorAll<HTMLButtonElement>('.mx'));
-const mythReady: boolean[] = RECIPES.map(() => false);
+let mythRecipes: Recipe[] = [], mythBtns: HTMLButtonElement[] = [], mythReady: boolean[] = [];
+function buildMyth(recipes: Recipe[]): void {
+  mythRecipes = recipes;
+  myth.innerHTML = recipes.map(r => `<button class='mx' title='${UNIT[r.id].name}'><img alt='' src='${unitIcon(r.id)}'><span class='pips'>${r.needs.map(() => '<i></i>').join('')}</span><em>소환!</em></button>`).join('');
+  mythBtns = Array.from(myth.querySelectorAll<HTMLButtonElement>('.mx'));
+  mythReady = recipes.map(() => false);
+  mythBtns.forEach((b, i) => b.addEventListener('click', () => onMyth(i)));
+}
 const gxBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.gx'));
 
 function placeMyth(): void {
@@ -171,15 +175,24 @@ function tips(s: Sim): void {
     const p = cellCenter(mi);
     if (tip('merge', '같은 유닛 3개 → <b>합성</b>하면 윗등급이 무작위로 나온다. 아래 <b>합성</b> 버튼은 한 번에 모두', { x: (L.ox + p.x) * L.u, y: (L.oy + p.y - 12) * L.u }, 'up')) return;
   }
-  if (RECIPES.some(r => r.needs.some(id => count(s, id) > 0)) && tip('mythic', '<b>신화 조합</b> · 재료 유닛 3종을 하나씩 모으면 아이콘이 빛난다. 그때 누르면 소환! 아이콘을 눌러 재료를 확인', myth, 'right')) return;
-  if (s.coins > 0 && s.wave >= 2) tip('gacha', '<b>뽑기</b> · 취재 코인으로 희귀·영웅·전설을 확률로 뽑는다', $('#b-gam'), 'up');
+  if (s.st.recipes.some(r => r.needs.some(id => count(s, id) > 0)) && tip('mythic', '<b>신화 조합</b> · 재료 유닛이 모두 모이면 아이콘이 빛난다. 그때 누르면 소환! 아이콘을 눌러 재료를 확인', myth, 'right')) return;
+  if (s.coins > 0 && s.wave >= 2 && tip('gacha', '<b>뽑기</b> · 취재 코인으로 희귀·영웅·전설을 확률로 뽑는다', $('#b-gam'), 'up')) return;
+  const k = s.st.skill;
+  if (k && count(s, k.unit) > 0 && tip('skill.' + k.unit, `<b>${k.name}</b> · ${k.tip}`, $('#abx'), 'up')) return;
+  // stage rules: one bubble next to the first enemy that shows each rule
+  for (const st of s.st.tips) {
+    if (save.tips.includes(st.key)) continue;
+    const e = s.enemies.find(x => x.def.id === st.enemy && x.age > 0.4);
+    if (e && tip(st.key, st.html, { x: (L.ox + e.x) * L.u, y: (L.oy + e.y - e.def.r - 4) * L.u }, 'up')) return;
+  }
 }
 
 function updateMyth(s: Sim): void {
-  RECIPES.forEach((r, i) => {
-    const b = mythBtns[i], pips = b.querySelectorAll('.pips i'), ready = !s.over && canCraft(s, r);
+  mythRecipes.forEach((r, i) => {
+    const b = mythBtns[i], pips = b.querySelectorAll('.pips i'), ready = !s.over && canCraft(s, r), seen: Record<string, number> = {};
     let have = 0;
-    r.needs.forEach((id, k) => { const on = count(s, id) > 0; if (on) have++; pips[k].classList.toggle('on', on); });
+    // one pip per ingredient: the second pip of a pair lights only when two of that unit are on the board
+    r.needs.forEach((id, k) => { seen[id] = (seen[id] || 0) + 1; const on = count(s, id) >= seen[id]; if (on) have++; pips[k].classList.toggle('on', on); });
     b.classList.toggle('some', have > 0);
     b.classList.toggle('ready', ready);
     if (ready && !mythReady[i]) {
@@ -190,14 +203,14 @@ function updateMyth(s: Sim): void {
     mythReady[i] = ready;
   });
 }
-mythBtns.forEach((b, i) => b.addEventListener('click', () => {
+function onMyth(i: number): void {
   unlockAudio();
-  const s = sim, r = RECIPES[i];
-  if (!s || s.over) return;
+  const s = sim, r = mythRecipes[i];
+  if (!s || s.over || !r) return;
   hideTip();
   if (canCraft(s, r)) { clearSel(); closeGacha(); craft(s, r.id); return; }
   clearSel(); cardMode = 'recipe'; cardKey = 'r' + r.id; showCard(recipeInfo(r, s)); sfx('click');
-}));
+}
 
 // Probability gacha: three buttons at fixed odds, one tap rolls, the game keeps running underneath.
 let rolling = false;
@@ -253,7 +266,7 @@ function tap(x: number, y: number): void {
     let hit = '', bd = 1e9;
     for (const e of sim.enemies) { const d = (e.x - x) * (e.x - x) + (e.y - y) * (e.y - y), rr = (e.def.r + 6) * (e.def.r + 6); if (d < rr && d < bd) { bd = d; hit = e.def.id; } }
     clearSel();
-    if (hit) { cardMode = 'enemy'; showCard(enemyInfo(hit)); }
+    if (hit) { cardMode = 'enemy'; showCard(enemyInfo(hit, sim.stage)); }
     return;
   }
   // Any action on the selected unit ends the selection, so the next tap starts fresh.
@@ -347,12 +360,7 @@ function onEvent(ev: Ev): void {
   switch (ev.t) {
     case 'spawn': {
       const first = addOnce(save.seenEnemies, ev.id), e = ENEMY[ev.id];
-      if (first) {
-        if (ev.id === 'pm') addOnce(save.links, 'pm');
-        if (ev.id === 'smoke') addOnce(save.links, 'smoke');
-        if (ev.id === 'resist') addOnce(save.links, 'abx-resist');
-        store(save);
-      }
+      if (first) { if (e.link) addOnce(save.links, e.link); store(save); }
       if (ev.boss) { view.intro = { kind: 'boss', t: 0, d: 1.5, z: view.zone, id: ev.id }; break; }
       if (!runSeen.has(ev.id) || ev.id === 'wrong') {
         runSeen.add(ev.id);
@@ -364,17 +372,16 @@ function onEvent(ev: Ev): void {
     case 'summon': case 'merge': case 'mythic':
       if (addOnce(save.seenUnits, ev.id)) { store(save); ticker(`<b>새 유닛</b>${UNIT[ev.id].name} · ${UNIT[ev.id].plain}`); }
       else if (ev.gift) ticker(`<b>획득</b>${UNIT[ev.id].name}`);
-      if (ev.t === 'mythic') { const r = RECIPES.find(x => x.id === ev.id); if (r && addOnce(save.recipes, r.id)) { store(save); ticker(`<b>관계 발견</b>${r.link}`); } }
+      if (ev.t === 'mythic') { const r = mythRecipes.find(x => x.id === ev.id); if (r && addOnce(save.recipes, r.id)) { store(save); ticker(`<b>관계 발견</b>${r.link}`); } }
       mythDirty = true;
       refreshSel();
       break;
     case 'sell': case 'move': mythDirty = true; refreshSel(); break;
     case 'wave':
       if (!ev.boss && (ev.n - 1) % 5 !== 0) banner('WAVE ' + ev.n);
-      if (ev.n >= 15 && addOnce(save.links, 'trigger')) store(save);
-      if (ev.n >= 16 && addOnce(save.links, 'flu-pneu')) store(save);
+      if (sim) for (const [n, id] of sim.st.waveLinks) if (ev.n >= n && addOnce(save.links, id)) store(save);
       break;
-    case 'zone': if (ev.z > 0) view.intro = { kind: 'zone', t: 0, d: 2, z: ev.z, id: ZONE_FOE[ev.z] }; break;
+    case 'zone': if (ev.z > 0) view.intro = { kind: 'zone', t: 0, d: 2, z: ev.z, id: sim ? sim.st.zoneFoe[ev.z] || '' : '' }; break;
     case 'banner': ticker(ev.text, ev.bad ? 'bad' : ''); break;
     case 'kill':
       if (ev.cardId) {
@@ -382,11 +389,14 @@ function onEvent(ev: Ev): void {
         if (c) { ticker(`<b>오답 처치</b>${c.q} → ${c.a[0]}`); delete save.wrong[c.id]; store(save); }
       }
       break;
-    case 'resist': banner('내성균 등장', '필요 없이 쓴 항생제가 내성균을 키웠다', 'boss'); break;
-    case 'abx':
-      if (ev.ok) ticker(`<b>투여</b>세균 ${ev.n}마리에 적중`);
-      else ticker(`<b>오남용 ${ev.misuse}/3</b>세균이 없는데 항생제를 썼다. 바이러스에는 듣지 않는다`, 'bad');
+    case 'resist': { const k = sim && sim.st.skill; if (k) banner(k.banner, k.bannerSub, 'boss'); break; }
+    case 'abx': {
+      const k = sim && sim.st.skill;
+      if (!k) break;
+      if (ev.ok) ticker(`<b>${k.name}</b>${k.target} ${ev.n}마리에 적중`);
+      else ticker(`<b>오남용 ${ev.misuse}/3</b>${k.miss}`, 'bad');
       break;
+    }
     case 'over': overAt = performance.now(); clearSel(); closeGacha(); hideTip(); mythDirty = true; break;
   }
 }
@@ -394,7 +404,7 @@ function onEvent(ev: Ev): void {
 function openNeed(s: Sim): void {
   clearSel();
   if (s.need === 'desk') {
-    const card = pickCard(save, deskTurn++);
+    const card = pickCard(save, deskTurn++, s.stage);
     showDesk(card, ok => {
       const st = save.card[card.id] || { ok: 0, no: 0 };
       if (ok) { st.ok++; delete save.wrong[card.id]; } else { st.no++; save.wrong[card.id] = (save.wrong[card.id] || 0) + 1; }
@@ -417,9 +427,9 @@ function coach(s: Sim): void {
 }
 
 function hud(s: Sim, now: number): void {
-  const w = WAVES[Math.max(0, s.wave - 1)], bossOn = !!w.boss && s.bossAlive && s.wave > 0;
+  const w = s.st.waves[Math.max(0, s.wave - 1)], bossOn = !!w.boss && s.bossAlive && s.wave > 0;
   setText('wv', s.wave ? 'W' + s.wave : '진입');
-  setText('zn', bossOn ? '보스 ' + Math.max(0, Math.ceil(s.waveDur - s.waveT)) + '초' : ZONES[Math.floor(Math.max(0, s.wave - 1) / 5)].name);
+  setText('zn', bossOn ? '보스 ' + Math.max(0, Math.ceil(s.waveDur - s.waveT)) + '초' : s.st.zones[Math.floor(Math.max(0, s.wave - 1) / 5)].name);
   setText('gd', String(s.gold)); setText('cn', String(s.coins));
   const tm = $('#tm');
   tm.style.width = Math.min(100, (s.waveT / Math.max(1, s.waveDur)) * 100).toFixed(1) + '%';
@@ -442,22 +452,24 @@ function hud(s: Sim, now: number): void {
   $('#mrgn').classList.toggle('hidden', nm === 0);
   setText('mrgn', String(nm));
   if (gachaOpen()) renderGacha();
-  const hasAbx = count(s, 'abx') > 0, mis = $('#mis');
+  const k = s.st.skill, hasAbx = !!k && count(s, k.unit) > 0, mis = $('#mis');
   mis.classList.toggle('hidden', !hasAbx && s.misuse === 0);
   setText('mis', '오남용 ' + '●'.repeat(s.misuse) + '○'.repeat(3 - s.misuse));
   const ab = $('#abx');
   ab.classList.toggle('hidden', !hasAbx);
-  if (hasAbx) { setText('abxt', s.abxCd > 0 ? Math.ceil(s.abxCd) + '초' : '투여'); ab.classList.toggle('wait', s.abxCd > 0); }
+  if (hasAbx) { setText('abxt', s.abxCd > 0 ? Math.ceil(s.abxCd) + '초' : k ? k.name : ''); ab.classList.toggle('wait', s.abxCd > 0); }
   setText('spd', '×' + speed);
   $('#snd').classList.toggle('on', !save.muted);
   $('#pau').classList.toggle('on', userPaused);
 }
 
 function startRun(): void {
-  sim = newSim((Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0, simMods(save));
-  view = newView(); view.skins = equippedAcc(save); deskTurn = 0; userPaused = false; overAt = 0; runSeen = new Set(); tickQ.length = 0; lastCoins = sim.coins;
+  const st = stageOf(save.stage);
+  sim = newSim((Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0, { ...simMods(save), stage: st.id });
+  view = newView(st.id); view.skins = equippedAcc(save); deskTurn = 0; userPaused = false; overAt = 0; runSeen = new Set(); tickQ.length = 0; lastCoins = sim.coins;
   clearSel(); closeGacha(); hideTip();
-  mythReady.fill(false);
+  buildMyth(st.recipes);
+  if (st.skill) { setIcon('#abx img', unitIcon(st.skill.unit)); $('#abx').title = st.skill.name + ' (A)'; }
   myth.classList.remove('hidden'); placeMyth(); updateMyth(sim);
   pendingStart = true;
   view.intro = { kind: 'run', t: 0, d: 3.4, z: 0, id: '' };

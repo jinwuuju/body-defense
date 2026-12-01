@@ -1,5 +1,7 @@
 // Pure game simulation (no DOM). The view reads state and drains sim.events for effects.
-import { ENEMY, GACHA, POOL, RECIPES, TIER_SELL, TUNE, UNIT, WAVES, type EnemyDef, type Recipe, type UnitDef } from '../data/defs';
+// Stage rules (prevention, buffs, boss skills, complications, the manual skill) come from StageData, so one engine runs every stage.
+import { ENEMY, GACHA, TIER_SELL, TUNE, UNIT, poolOf, stageOf, type EnemyDef, type Kind, type Recipe, type StageData, type UnitDef } from '../data/defs';
+import type { BuffRule } from '../data/kit';
 
 export const W = 180, H = 196;
 export const COLS = 5, ROWS = 4, CELL = 24, GX = 30, GY = 62;
@@ -17,6 +19,7 @@ export interface Enemy {
 }
 export type UpFam = 'struct' | 'immune' | 'med';
 export interface Sim {
+  /** stage being played and its data */ stage: string; st: StageData;
   rnd: () => number; t: number; wave: number; waveT: number; waveDur: number;
   queue: { id: string; at: number; label: string; cardId: string }[];
   cells: (Cell | null)[]; enemies: Enemy[];
@@ -30,8 +33,9 @@ export interface Sim {
   /** damage dealt per unit id (overkill not counted), total, mythics crafted and the wave of the first one */
   dmgBy: Record<string, number>; dmgTotal: number; mythics: number; firstMythic: number;
 }
-export interface SimOpts { mods?: Record<string, { dmg: number; spd: number }>; allDmg?: number; }
-interface Ctx { vax: boolean; trig: boolean; }
+export interface SimOpts { mods?: Record<string, { dmg: number; spd: number }>; allDmg?: number; stage?: string; }
+/** Per-tick context: buffs whose unit is on the board and the enemy kinds on the field. */
+interface Ctx { buffs: BuffRule[]; kinds: Set<Kind>; }
 
 export function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -45,8 +49,9 @@ export function rng(seed: number): () => number {
 }
 
 export function newSim(seed: number, opts: SimOpts = {}): Sim {
+  const st = stageOf(opts.stage || 'airway');
   return {
-    rnd: rng(seed), t: 0, wave: 0, waveT: 0, waveDur: 0, queue: [],
+    stage: st.id, st, rnd: rng(seed), t: 0, wave: 0, waveT: 0, waveDur: 0, queue: [],
     cells: new Array<Cell | null>(COLS * ROWS).fill(null), enemies: [],
     gold: 120, coins: 2, summons: 0, up: { struct: 0, immune: 0, med: 0 },
     capPenalty: 0, over: 0, overWhy: '', kills: 0, combo: 0, comboT: 0, bestCombo: 0,
@@ -72,7 +77,7 @@ export function cellAt(x: number, y: number): number {
   return c < 0 || r < 0 || c >= COLS || r >= ROWS ? -1 : r * COLS + c;
 }
 export function count(sim: Sim, id: string): number { let n = 0; for (const c of sim.cells) if (c && c.id === id) n += c.n; return n; }
-export function capOf(sim: Sim): number { return BASE_CAP + 5 * Math.min(3, count(sim, 'ics')) - sim.capPenalty; }
+export function capOf(sim: Sim): number { return BASE_CAP + (sim.st.capUnit ? 5 * Math.min(3, count(sim, sim.st.capUnit)) : 0) - sim.capPenalty; }
 export function summonCost(sim: Sim): number { return Math.min(TUNE.sumMax, 20 + TUNE.sumStep * sim.summons); }
 export function upCost(lv: number): number { return 40 + 35 * lv; }
 export function odds(wave: number): number[] {
@@ -82,7 +87,7 @@ export function odds(wave: number): number[] {
 export function mul(u: UnitDef, e: Enemy): number { const m = u.mult[e.def.kind]; return m === undefined ? u.def : m; }
 function upOf(sim: Sim, u: UnitDef): number { return u.fam === 'prevent' ? 0 : sim.up[u.fam]; }
 function mk(id: string): Cell { return { id, n: 1, cds: [0.2, 0.45, 0.7], nx: 0 }; }
-function pick(sim: Sim, tier: number): string { const p = POOL[tier]; return p[Math.floor(sim.rnd() * p.length)]; }
+function pick(sim: Sim, tier: number): string { const p = poolOf(sim.st)[tier]; return p[Math.floor(sim.rnd() * p.length)]; }
 function rollTier(sim: Sim): number {
   if (sim.summons < 4) return 0; // the first few summons are always basic attackers
   const o = odds(Math.max(1, sim.wave)); let x = sim.rnd();
@@ -147,7 +152,7 @@ function craftPlan(sim: Sim, r: Recipe): number[] | null {
 export function canCraft(sim: Sim, r: Recipe): boolean { return craftPlan(sim, r) !== null; }
 
 export function craft(sim: Sim, rid: string): number {
-  const r = RECIPES.find(x => x.id === rid), plan = r ? craftPlan(sim, r) : null;
+  const r = sim.st.recipes.find(x => x.id === rid), plan = r ? craftPlan(sim, r) : null;
   if (!r || !plan) return -1;
   let slot = -1;
   const from: number[][] = [];
@@ -182,8 +187,9 @@ export function gamble(sim: Sim, tier: number): { ok: boolean; id: string; place
 function hpScale(w: number): number { return TUNE.hp * Math.pow(TUNE.grow, Math.max(0, w - 1)); }
 export function spawn(sim: Sim, id: string, label = '', cardId = '', s = 0): Enemy | null {
   const def = ENEMY[id];
-  if (s === 0 && !def.boss && !def.elite && def.kind !== 'smoke') {
-    const block = Math.min(0.35, 0.07 * count(sim, 'mask'));
+  const b = sim.st.block;
+  if (b && s === 0 && !def.boss && !def.elite && !b.skip.includes(def.kind) && (!b.only.length || b.only.includes(def.kind))) {
+    const block = Math.min(b.max, b.per * count(sim, b.unit));
     if (block > 0 && sim.rnd() < block) { sim.blocked++; sim.gold += 1; sim.events.push({ t: 'block', x: PX0, y: PY0 }); return null; }
   }
   const max = Math.round(def.hp * (def.boss ? TUNE.boss : hpScale(sim.wave)));
@@ -196,12 +202,12 @@ export function spawn(sim: Sim, id: string, label = '', cardId = '', s = 0): Ene
 
 export function startWave(sim: Sim): void {
   sim.need = ''; sim.wave++; sim.waveT = 0; sim.graceT = 0;
-  const w = WAVES[sim.wave - 1];
+  const w = sim.st.waves[sim.wave - 1];
   sim.waveDur = w.time; sim.queue = [];
-  const list: string[] = [];
+  const list: string[] = [], c = sim.st.comp;
   for (const [id, n0] of w.spawns) {
     const rank = ENEMY[id].elite || ENEMY[id].boss;
-    const n = rank ? n0 : Math.round(n0 * TUNE.cnt * (sim.complication > 0 && sim.wave >= 16 && id === 'bact' ? 1.3 : 1));
+    const n = rank ? n0 : Math.round(n0 * TUNE.cnt * (c && sim.complication > 0 && sim.wave >= c.from && id === c.id ? c.mul : 1));
     for (let i = 0; i < n; i++) list.push(id);
   }
   for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(sim.rnd() * (i + 1)); const tmp = list[i]; list[i] = list[j]; list[j] = tmp; }
@@ -214,15 +220,15 @@ export function startWave(sim: Sim): void {
   sim.bossAlive = !!w.boss;
   sim.events.push({ t: 'wave', n: sim.wave, boss: w.boss });
   if ((sim.wave - 1) % 5 === 0) sim.events.push({ t: 'zone', z: Math.floor((sim.wave - 1) / 5) });
-  if (sim.wave === 16) sim.events.push({ t: 'banner', bad: sim.complication > 0, text: sim.complication > 0 ? '합병증 위험 ↑ 독감을 오래 끌어 세균이 늘었다' : '독감을 빨리 잡아 2차 세균 감염 위험을 낮췄다' });
+  if (c && sim.wave === c.from) sim.events.push({ t: 'banner', bad: sim.complication > 0, text: sim.complication > 0 ? c.bad : c.good });
 }
 function endWave(sim: Sim): void {
   sim.graceT = 0; sim.bossBuff = 1;
   const bonus = 20 + 4 * sim.wave;
   sim.gold += bonus;
   sim.events.push({ t: 'clear', n: sim.wave, bonus });
-  if (sim.wave >= WAVES.length) { sim.over = 2; sim.events.push({ t: 'over', win: true }); return; }
-  const next = WAVES[sim.wave];
+  if (sim.wave >= sim.st.waves.length) { sim.over = 2; sim.events.push({ t: 'over', win: true }); return; }
+  const next = sim.st.waves[sim.wave];
   if (next.boss) { sim.need = 'brief'; sim.needBoss = next.boss; }
   else if (sim.wave % 2 === 0) sim.need = 'desk';
   else startWave(sim);
@@ -234,7 +240,8 @@ function die(sim: Sim, e: Enemy): void {
   if (sim.combo > sim.bestCombo) sim.bestCombo = sim.combo;
   if (e.def.boss) {
     sim.coins += 2; sim.bossAlive = false; sim.graceT = 0; sim.capPenalty = 0;
-    if (e.def.id === 'bossFlu') sim.complication = sim.waveT > 35 ? 1 : -1;
+    const c = sim.st.comp;
+    if (c && e.def.id === c.boss) sim.complication = sim.waveT > c.limit ? 1 : -1;
   }
   if (e.def.elite) sim.coins += 1; // elites (dust storm, resistant bacteria, wrong-answer monsters) pay a gacha coin
   sim.events.push({ t: 'kill', uid: e.uid, x: e.x, y: e.y, id: e.def.id, kind: e.def.kind, gold: e.def.gold, boss: e.def.boss, elite: e.def.elite, combo: sim.combo, cardId: e.cardId, r: e.def.r });
@@ -243,8 +250,8 @@ function hurt(sim: Sim, e: Enemy, raw: number, u: UnitDef | null, m: number, cri
   if (e.hp <= 0) return;
   let d = raw * m;
   if (e.markT > 0) d *= 1.4;
-  if (u && u.fam === 'immune' && ctx.vax && e.def.kind === 'flu') d *= 1.6;
-  if (e.def.boss) { d *= sim.bossBuff; if (e.def.id === 'bossAsthma' && ctx.trig) d *= 0.5; }
+  for (const b of ctx.buffs) if ((!b.fam || (!!u && u.fam === b.fam)) && (!b.kind || e.def.kind === b.kind) && (!b.rank || e.def.boss || e.def.elite)) d *= b.mul;
+  if (e.def.boss) { d *= sim.bossBuff; if (e.def.triggers.some(k => ctx.kinds.has(k))) d *= 0.5; }
   if (crit) d *= 2;
   d = Math.max(1, Math.round(d));
   let dealt = Math.min(d, e.hp);
@@ -283,21 +290,23 @@ function blockedInRange(sim: Sim, u: UnitDef, x: number, y: number): boolean {
   return false;
 }
 
-export function abxReady(sim: Sim): boolean { return count(sim, 'abx') > 0 && sim.abxCd <= 0 && !sim.over && sim.wave > 0 && !sim.need; }
-/** Returns -1 when not ready, 0 on misuse (no bacteria on the field), otherwise the number of bacteria hit. */
+/** The stage's manual skill (antibiotics in stage 1, eradication in stage 2) is ready when its unit is on the board. */
+export function abxReady(sim: Sim): boolean { const k = sim.st.skill; return !!k && count(sim, k.unit) > 0 && sim.abxCd <= 0 && !sim.over && sim.wave > 0 && !sim.need; }
+/** Returns -1 when not ready, 0 on misuse (no target on the field), otherwise the number of enemies hit. */
 export function useAbx(sim: Sim): number {
-  if (!abxReady(sim)) return -1;
+  const k = sim.st.skill;
+  if (!k || !abxReady(sim)) return -1;
   sim.abxCd = 14;
-  const targets = sim.enemies.filter(e => e.def.kind === 'bact' && e.hp > 0);
+  const targets = sim.enemies.filter(e => k.kinds.includes(e.def.kind) && e.hp > 0);
   if (!targets.length) {
     sim.misuse++; sim.misuseTotal++;
-    sim.events.push({ t: 'abx', ok: false, misuse: sim.misuse });
-    if (sim.misuse >= 3) { sim.misuse = 0; spawn(sim, 'resist', '', '', 1); spawn(sim, 'resist', '', '', 14); sim.events.push({ t: 'resist' }); }
+    sim.events.push({ t: 'abx', ok: false, misuse: sim.misuse, unit: k.unit });
+    if (sim.misuse >= 3) { sim.misuse = 0; spawn(sim, k.resist, '', '', 1); spawn(sim, k.resist, '', '', 14); sim.events.push({ t: 'resist' }); }
     return 0;
   }
-  const raw = 300 * count(sim, 'abx') * (1 + 0.2 * sim.up.med);
-  sim.events.push({ t: 'abx', ok: true, n: targets.length, pts: targets.map(e => [e.x, e.y]) });
-  for (const e of targets) hurt(sim, e, raw, null, 1, false, { vax: false, trig: false }, 'abx');
+  const raw = 300 * count(sim, k.unit) * (1 + 0.2 * sim.up.med);
+  sim.events.push({ t: 'abx', ok: true, n: targets.length, pts: targets.map(e => [e.x, e.y]), unit: k.unit });
+  for (const e of targets) hurt(sim, e, raw, null, 1, false, { buffs: [], kinds: new Set<Kind>() }, k.unit);
   sim.enemies = sim.enemies.filter(e => e.hp > 0);
   return targets.length;
 }
@@ -326,10 +335,9 @@ export function tick(sim: Sim, dt: number): void {
   if (sim.over || sim.need || sim.wave === 0) return;
   sim.t += dt; sim.waveT += dt;
   while (sim.queue.length && sim.queue[0].at <= sim.waveT) { const q = sim.queue.shift()!; spawn(sim, q.id, q.label, q.cardId); }
-  const nIcs = count(sim, 'ics');
-  let smoke = false, trig = false;
-  for (const e of sim.enemies) { const k = e.def.kind; if (k === 'smoke') smoke = true; if (k === 'smoke' || k === 'pollen') trig = true; }
-  const ctx: Ctx = { vax: count(sim, 'vax') > 0, trig };
+  const kinds = new Set<Kind>();
+  for (const e of sim.enemies) kinds.add(e.def.kind);
+  const ctx: Ctx = { buffs: sim.st.buffs.filter(b => count(sim, b.unit) > 0), kinds };
   const born: [string, number][] = [];
   for (const e of sim.enemies) {
     e.age += dt;
@@ -339,20 +347,22 @@ export function tick(sim: Sim, dt: number): void {
     if (e.slowT > 0) { e.slowT -= dt; sp *= 1 - e.slowAmt; } else e.slowAmt = 0;
     e.s += sp * dt;
     const p = pathPos(e.s); e.x = p.x; e.y = p.y;
-    if (e.def.kind === 'smoke' && e.age > 14 && e.hp > 0) { e.hp = 0; sim.events.push({ t: 'fade', x: e.x, y: e.y }); continue; }
+    if (e.def.fade > 0 && e.age > e.def.fade && e.hp > 0) { e.hp = 0; sim.events.push({ t: 'fade', x: e.x, y: e.y }); continue; }
     if (!e.def.boss) continue;
     e.skillT += dt; e.skill2T += dt;
-    if (e.def.id === 'bossFlu') {
-      if (e.skillT >= 5) { e.skillT = 0; born.push(['flu', e.s + 4], ['flu', e.s - 6]); sim.events.push({ t: 'skill', x: e.x, y: e.y, text: '증식' }); }
-    } else if (e.def.id === 'bossAsthma') {
-      if (e.skillT >= 7) { e.skillT = 0; born.push(['pollen', e.s + 4], ['pollen', e.s - 6], ['smoke', e.s - 12]); sim.events.push({ t: 'skill', x: e.x, y: e.y, text: '유발 요인' }); }
-      if (e.skill2T >= 0.5) {
-        e.skill2T = 0;
-        if (nIcs > 0) hurt(sim, e, 160 * nIcs * (1 + 0.2 * sim.up.med), null, 1, false, ctx, 'ics');
-        else if (e.hp > 0) e.hp = Math.min(e.max, e.hp + e.max * 0.002);
-      }
-    } else if (e.def.id === 'bossPneu') {
-      if (e.skillT >= 6) { e.skillT = 0; if (sim.capPenalty < 16) sim.capPenalty += 2; born.push(['bact', e.s + 4], ['bact', e.s - 6]); sim.events.push({ t: 'skill', x: e.x, y: e.y, text: '진물' }); }
+    const sk = e.def.skill;
+    if (sk && e.skillT >= sk.every) {
+      e.skillT = 0;
+      if (sk.cap && sim.capPenalty < 16) sim.capPenalty += sk.cap;
+      for (const [id, o] of sk.spawn) born.push([id, e.s + o]);
+      sim.events.push({ t: 'skill', x: e.x, y: e.y, text: sk.text });
+    }
+    // the controller unit (inhaled controller for asthma, eradication for H. pylori, acid reducer for an ulcer) wears the boss down; without it the boss heals
+    if (e.def.ctrl && e.skill2T >= 0.5) {
+      e.skill2T = 0;
+      const n = count(sim, e.def.ctrl);
+      if (n > 0) hurt(sim, e, 160 * n * (1 + 0.2 * sim.up.med), null, 1, false, ctx, e.def.ctrl);
+      else if (e.hp > 0) e.hp = Math.min(e.max, e.hp + e.max * 0.002);
     }
   }
   for (const [id, s] of born) spawn(sim, id, '', '', Math.max(1, s));
@@ -363,7 +373,7 @@ export function tick(sim: Sim, dt: number): void {
     const u = UNIT[c.id];
     if (c.nx > 0) c.nx -= dt;
     if (u.dmg <= 0) continue;
-    const md = sim.mods[c.id], p = cellCenter(i), rate = (u.cilia && smoke ? 0.5 : 1) * (1 + (md ? md.spd : 0)), raw = u.dmg * (1 + 0.2 * upOf(sim, u)) * (1 + sim.allDmg + (md ? md.dmg : 0));
+    const md = sim.mods[c.id], p = cellCenter(i), rate = (u.weak && kinds.has(u.weak) ? 0.5 : 1) * (1 + (md ? md.spd : 0)), raw = u.dmg * (1 + 0.2 * upOf(sim, u)) * (1 + sim.allDmg + (md ? md.dmg : 0));
     for (let k = 0; k < c.n; k++) {
       c.cds[k] -= dt * rate;
       if (c.cds[k] > 0) continue;
@@ -388,7 +398,7 @@ export function tick(sim: Sim, dt: number): void {
   if (sim.comboT > 0) { sim.comboT -= dt; if (sim.comboT <= 0) sim.combo = 0; }
   if (sim.abxCd > 0) sim.abxCd -= dt;
   if (sim.enemies.length >= capOf(sim)) { lose(sim, 'cap'); return; }
-  const w = WAVES[sim.wave - 1];
+  const w = sim.st.waves[sim.wave - 1];
   if (w.boss) {
     if (!sim.bossAlive) { sim.graceT += dt; if (sim.graceT > 2.5) endWave(sim); }
     else if (sim.waveT >= sim.waveDur) lose(sim, 'boss');

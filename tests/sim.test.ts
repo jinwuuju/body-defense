@@ -1,25 +1,186 @@
 import { describe, expect, it } from 'vitest';
-import { ENEMIES, ENEMY, GACHA, POOL, RECIPES, UNIT, UNITS, WAVES } from '../src/data/defs';
+import { ALL_LINKS, ENEMIES, ENEMY, ENEMY_STAGE, GACHA, KIND_NAME, POOL, STAGE_DATA, UNIT, UNITS, UNIT_STAGE, poolOf } from '../src/data/defs';
 import { BRIEFS, CARDS, FACTS, HEADSETS } from '../src/data/desk';
-import { LOOP, PX0, PY0, capOf, cellAt, cellCenter, count, craft, gamble, merge, mul, newSim, odds, pathPos, place, resolveDesk, spawn, startWave, tick, useAbx } from '../src/core/sim';
+import { LOOP, PX0, PY0, capOf, cellAt, cellCenter, count, craft, gamble, merge, mul, newSim, odds, pathPos, place, resolveDesk, spawn, startWave, summon, tick, useAbx } from '../src/core/sim';
 import { TIER_LOOK } from '../src/view/tiers';
+import { HEAD, painted } from '../src/view/sprites';
 import { runBot } from './bot';
 
 describe('data', () => {
-  it('has valid references', () => {
-    expect(WAVES.length).toBe(20);
-    for (const w of WAVES) { for (const [id] of w.spawns) expect(ENEMY[id], id).toBeTruthy(); if (w.boss) expect(ENEMY[w.boss].boss).toBe(true); }
-    for (const r of RECIPES) { expect(UNIT[r.id].tier).toBe(4); for (const n of r.needs) expect(UNIT[n], n).toBeTruthy(); }
-    for (const b of BRIEFS) { expect(ENEMY[b.boss].boss).toBe(true); expect(UNIT[b.reward]).toBeTruthy(); expect(b.qs.map(q => q.grade).sort().join()).toBe('0,1,2'); }
+  it('has valid references in every stage', () => {
+    const links = new Set(ALL_LINKS.map(l => l.id));
+    for (const st of Object.values(STAGE_DATA)) {
+      const mine = (x: { st?: string }): boolean => (x.st || 'airway') === st.id;
+      expect(st.waves.length, st.id).toBe(20);
+      for (const w of st.waves) {
+        for (const [id] of w.spawns) { expect(ENEMY[id], id).toBeTruthy(); expect(ENEMY_STAGE[id], id).toBe(st.id); }
+        if (w.boss) { expect(ENEMY[w.boss].boss).toBe(true); expect(BRIEFS.some(b => b.boss === w.boss), w.boss).toBe(true); }
+      }
+      expect(st.recipes.length).toBe(3);
+      for (const r of st.recipes) {
+        expect(UNIT[r.id].tier).toBe(4); expect(UNIT_STAGE[r.id]).toBe(st.id);
+        for (const n of r.needs) expect(UNIT_STAGE[n], n).toBe(st.id);
+        expect(new Set(r.needs).size).toBe(3); expect(r.needs.length).toBeGreaterThanOrEqual(4);
+      }
+      expect(poolOf(st).every(p => p.length === 3)).toBe(true);
+      expect(st.units.length).toBe(15);
+      expect(st.units.filter(u => u.tier === 4).length).toBe(3);
+      expect(st.enemies.filter(e => e.boss).length).toBe(3);
+      expect(st.zones.length).toBe(4);
+      for (const e of st.enemies) {
+        if (e.ctrl) expect(UNIT_STAGE[e.ctrl], e.id).toBe(st.id);
+        for (const [id] of e.skill ? e.skill.spawn : []) expect(ENEMY_STAGE[id], id).toBe(st.id);
+        if (e.triggers.length) expect(e.trigText, e.id).not.toBe('');
+        if (e.link) expect(links.has(e.link), e.link).toBe(true);
+      }
+      if (st.skill) { expect(UNIT_STAGE[st.skill.unit]).toBe(st.id); expect(ENEMY[st.skill.resist].elite).toBe(true); for (const k of st.skill.kinds) expect(st.kinds).toContain(k); }
+      if (st.block) expect(UNIT_STAGE[st.block.unit]).toBe(st.id);
+      if (st.capUnit) expect(UNIT_STAGE[st.capUnit]).toBe(st.id);
+      for (const b of st.buffs) expect(UNIT_STAGE[b.unit]).toBe(st.id);
+      if (st.comp) { expect(ENEMY[st.comp.boss].boss).toBe(true); expect(ENEMY_STAGE[st.comp.id]).toBe(st.id); expect(st.waves.slice(0, st.comp.from - 1).some(w => w.boss === st.comp!.boss)).toBe(true); }
+      for (const id of st.zoneFoe.slice(1)) expect(ENEMY_STAGE[id], id).toBe(st.id);
+      for (const tp of st.tips) expect(ENEMY_STAGE[tp.enemy], tp.key).toBe(st.id);
+      expect(ENEMY[st.intro.cast[0]]).toBeTruthy(); expect(ENEMY[st.intro.cast[1]]).toBeTruthy(); expect(UNIT_STAGE[st.intro.cast[2]]).toBe(st.id);
+      for (const id of st.followers) expect(UNIT_STAGE[id]).toBe(st.id);
+      for (const [, id] of st.waveLinks) expect(links.has(id), id).toBe(true);
+      for (const id of Object.keys(st.quips)) expect(ENEMY[id], id).toBeTruthy();
+      for (const e of st.enemies) expect(st.kinds.includes(e.kind) || e.kind === 'wrong', e.id).toBe(true);
+      // the deadline and the desk need material from wave 1
+      expect(FACTS.filter(f => mine(f) && f.minWave <= 1 && f.ok).length, st.id).toBeGreaterThan(0);
+      expect(HEADSETS.filter(h => mine(h) && h.minWave <= 1).length, st.id).toBeGreaterThan(0);
+      for (const ty of ['term', 'judge', 'title', 'number']) expect(CARDS.some(c => c.type === ty && (!c.st || c.st === st.id)), st.id + ' ' + ty).toBe(true);
+    }
+    for (const c of CARDS) if (c.st) expect(STAGE_DATA[c.st], c.id).toBeTruthy();
+    for (const b of BRIEFS) { expect(ENEMY[b.boss].boss).toBe(true); expect(UNIT_STAGE[b.reward]).toBe(ENEMY_STAGE[b.boss]); expect(b.qs.map(q => q.grade).sort().join()).toBe('0,1,2'); }
     expect(new Set(CARDS.map(c => c.id)).size).toBe(CARDS.length);
     expect(CARDS.length).toBeGreaterThanOrEqual(30);
+    expect(new Set(FACTS.map(f => f.id)).size).toBe(FACTS.length);
     expect(FACTS.filter(f => !f.ok).every(f => f.why.length > 0)).toBe(true);
     for (const h of HEADSETS) expect(h.opts.filter(o => o.ok).length).toBe(1);
+    const uids = Object.values(STAGE_DATA).flatMap(s => s.units.map(u => u.id)), eids = Object.values(STAGE_DATA).flatMap(s => s.enemies.map(e => e.id));
+    expect(new Set(uids).size).toBe(uids.length);
+    expect(new Set(eids).size).toBe(eids.length);
+    expect(links.size).toBe(ALL_LINKS.length);
     expect(POOL.every(p => p.length === 3)).toBe(true);
     expect(UNITS.length).toBe(15);
     expect(ENEMIES.filter(e => e.boss).length).toBe(3);
   });
+  it('gives every unit and enemy its own art, a head spot for skins and a named kind', () => {
+    const art = painted();
+    for (const u of Object.values(UNIT)) { expect(art.units, u.id).toContain(u.id); expect(HEAD[u.id], u.id).toBeTruthy(); }
+    for (const e of Object.values(ENEMY)) { expect(art.enemies, e.id).toContain(e.id); expect(KIND_NAME[e.kind], e.id).toBeTruthy(); }
+  });
 });
+
+describe('stage 2 rules that encode medical facts', () => {
+  const sim = newSim(1, { stage: 'stomach' });
+  const en = (id: string) => spawn(sim, id, '', '', 5)!;
+  it('stomach acid kills food-borne germs but not H. pylori, refluxed acid or an ulcer', () => {
+    expect(mul(UNIT.gacid, en('germ'))).toBeGreaterThan(1);
+    expect(mul(UNIT.gacid, en('hp'))).toBe(0);
+    expect(mul(UNIT.gacid, en('acid'))).toBe(0);
+    expect(mul(UNIT.gacid, en('bossUlcer'))).toBe(0);
+  });
+  it('eradication clears H. pylori but not resistant strains; an acid reducer alone does not', () => {
+    expect(mul(UNIT.erad, en('hp'))).toBeGreaterThan(1);
+    expect(mul(UNIT.erad, en('hpres'))).toBe(0);
+    expect(mul(UNIT.ppi, en('hp'))).toBe(0);
+    expect(mul(UNIT.ppi, en('acid'))).toBeGreaterThan(1);
+  });
+  it('immune cells react to H. pylori but cannot clear it well, and do nothing to reflux or an ulcer', () => {
+    for (const id of ['lympho', 'iga']) {
+      expect(mul(UNIT[id], en('hp'))).toBeGreaterThan(0);
+      expect(mul(UNIT[id], en('hp'))).toBeLessThan(1);
+      expect(mul(UNIT[id], en('hpres'))).toBeGreaterThan(0);
+      expect(mul(UNIT[id], en('acid'))).toBe(0);
+      expect(mul(UNIT[id], en('bossUlcer'))).toBe(0);
+    }
+  });
+  it('saliva, peristalsis and the sphincter clear refluxed acid; the endoscope stops a bleeding ulcer', () => {
+    for (const id of ['saliva', 'peri', 'les']) expect(mul(UNIT[id], en('acid'))).toBeGreaterThan(1);
+    expect(mul(UNIT.endo, en('bossUlcer'))).toBeGreaterThan(1);
+  });
+});
+
+describe('stage 2 board', () => {
+  it('never mixes units or enemies of another stage', () => {
+    const s = newSim(31, { stage: 'stomach' });
+    for (let i = 0; i < 60; i++) { s.gold = 1000; s.summons = 10; summonAndMerge(s); }
+    for (const c of s.cells) if (c) expect(UNIT_STAGE[c.id]).toBe('stomach');
+  });
+  it('turns needless eradication into resistant H. pylori', () => {
+    const s = newSim(5, { stage: 'stomach' });
+    startWave(s); s.queue = [];
+    place(s, 'erad');
+    for (let i = 0; i < 3; i++) { s.abxCd = 0; expect(useAbx(s)).toBe(0); }
+    expect(s.enemies.filter(e => e.def.id === 'hpres').length).toBe(2);
+    expect(s.misuseTotal).toBe(3);
+    s.abxCd = 0; spawn(s, 'hp', '', '', 5);
+    expect(useAbx(s)).toBe(1);
+  });
+  it('blocks only refluxed acid at the entrance when meals are not followed by lying down', () => {
+    const s = newSim(6, { stage: 'stomach' });
+    for (let i = 0; i < 9; i++) place(s, 'habit');
+    let acid = 0, chunk = 0;
+    for (let i = 0; i < 400; i++) { if (spawn(s, 'acid')) acid++; if (spawn(s, 'chunk')) chunk++; }
+    expect(chunk).toBe(400);
+    expect(acid).toBeGreaterThan(180);
+    expect(acid).toBeLessThan(300);
+    expect(s.blocked).toBe(400 - acid);
+  });
+  it('painkillers slow the mucus units', () => {
+    const run = (withNsaid: boolean): number => {
+      const s = newSim(7, { stage: 'stomach' });
+      startWave(s); s.queue = [];
+      place(s, 'gmucus', 0);
+      const e = spawn(s, 'chunk', '', '', 5)!; e.hp = e.max = 1e6; e.def = { ...e.def, spd: 0 };
+      if (withNsaid) { const n = spawn(s, 'nsaid', '', '', 60)!; n.hp = n.max = 1e6; n.def = { ...n.def, spd: 0, fade: 0 }; }
+      for (let i = 0; i < 100; i++) tick(s, 0.05);
+      return s.dmgBy.gmucus || 0;
+    };
+    expect(run(true)).toBeLessThan(run(false) * 0.7);
+  });
+  it('the ulcer heals without an acid reducer and takes half damage while its causes remain', () => {
+    const a = newSim(8, { stage: 'stomach' });
+    startWave(a); a.queue = [];
+    const b = spawn(a, 'bossUlcer', '', '', 5)!; b.hp = b.max * 0.5; b.def = { ...b.def, spd: 0, skill: null };
+    for (let i = 0; i < 40; i++) tick(a, 0.05);
+    expect(b.hp).toBeGreaterThan(b.max * 0.5);
+    const run = (cause: boolean): number => {
+      const s = newSim(9, { stage: 'stomach' });
+      startWave(s); s.queue = [];
+      place(s, 'ppi', 19);
+      const e = spawn(s, 'bossUlcer', '', '', 5)!; e.def = { ...e.def, spd: 0, skill: null };
+      if (cause) { const h = spawn(s, 'hp', '', '', 200)!; h.hp = h.max = 1e9; h.def = { ...h.def, spd: 0 }; }
+      for (let i = 0; i < 40; i++) tick(s, 0.05);
+      return e.max - e.hp;
+    };
+    const clean = run(false), dirty = run(true);
+    expect(clean).toBeGreaterThan(0);
+    expect(dirty).toBeLessThan(clean * 0.7);
+  });
+  it('screening raises damage to bosses and elites only', () => {
+    const run = (screen: boolean, id: string): number => {
+      const s = newSim(10, { stage: 'stomach' });
+      startWave(s); s.queue = [];
+      place(s, 'peri', 0); if (screen) place(s, 'screen', 19);
+      const e = spawn(s, id, '', '', 5)!; e.hp = e.max = 1e7; e.def = { ...e.def, spd: 0 };
+      for (let i = 0; i < 60; i++) tick(s, 0.05);
+      return s.dmgBy.peri || 0;
+    };
+    expect(run(true, 'feast')).toBeGreaterThan(run(false, 'feast') * 1.15);
+    expect(run(true, 'chunk')).toBe(run(false, 'chunk'));
+  });
+  it('dragging the H. pylori boss brings more H. pylori later', () => {
+    const n = (c: number): number => { const s = newSim(12, { stage: 'stomach' }); s.wave = 15; s.complication = c; startWave(s); return s.queue.filter(q => q.id === 'hp').length; };
+    expect(n(1)).toBeGreaterThan(n(-1));
+  });
+});
+
+function summonAndMerge(s: ReturnType<typeof newSim>): void {
+  for (let i = 0; i < s.cells.length; i++) { const c = s.cells[i]; if (c && c.n === 3 && UNIT[c.id].tier < 3) merge(s, i); }
+  summon(s);
+}
 
 describe('rules that encode medical facts', () => {
   const sim = newSim(1);
@@ -165,13 +326,13 @@ describe('damage record', () => {
 });
 
 describe('balance', () => {
-  it('lands in the target band: careful bot wins sometimes, careless never', () => {
+  it.each(['airway', 'stomach'])('%s lands in the target band: careful bot wins sometimes, careless never', stage => {
     const N = 40;
-    const run = (p: 'smart' | 'human' | 'dumb') => Array.from({ length: N }, (_, i) => runBot(7000 + i * 13, p));
+    const run = (p: 'smart' | 'human' | 'dumb') => Array.from({ length: N }, (_, i) => runBot(7000 + i * 13, p, { stage }));
     const s = run('smart'), h = run('human'), d = run('dumb');
     const wins = (a: { win: boolean }[]) => a.filter(x => x.win).length / a.length;
     const avg = (a: { wave: number }[]) => a.reduce((x, y) => x + y.wave, 0) / a.length;
-    console.log('win smart ' + wins(s).toFixed(2) + ' human ' + wins(h).toFixed(2) + ' dumb ' + wins(d).toFixed(2) + ' · avg wave ' + avg(s).toFixed(1) + '/' + avg(h).toFixed(1) + '/' + avg(d).toFixed(1));
+    console.log(stage + ' win smart ' + wins(s).toFixed(2) + ' human ' + wins(h).toFixed(2) + ' dumb ' + wins(d).toFixed(2) + ' · avg wave ' + avg(s).toFixed(1) + '/' + avg(h).toFixed(1) + '/' + avg(d).toFixed(1));
     expect(wins(s)).toBeGreaterThan(0.1);
     expect(wins(s)).toBeLessThan(0.5);
     expect(wins(h)).toBeLessThan(0.3);

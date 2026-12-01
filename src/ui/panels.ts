@@ -1,31 +1,31 @@
 // Modal panels: title, desk call, boss briefing, upgrades, recipe card, notebook, deadline.
-import { ENEMIES, ENEMY, FAM_NAME, KIND_NAME, LINKS, RECIPES, TIER_NAME, UNIT, UNITS, type Kind, type Recipe, type UnitDef } from '../data/defs';
+import { ALL_LINKS, ALL_RECIPES, ENEMY, ENEMY_STAGE, FAM_NAME, KIND_NAME, TIER_NAME, UNIT, UNIT_STAGE, stageOf, type Kind, type Recipe, type UnitDef } from '../data/defs';
 import { CARDS, CARD_TYPE_ASK, CARD_TYPE_NAME, FACTS, HEADSETS, type Brief, type Card } from '../data/desk';
-import { canCraft, count, upCost, upgrade, type Sim, type UpFam } from '../core/sim';import { STAGE } from '../data/meta';
-import { equippedAcc, moneyFor, openChest, scoreOf } from '../core/meta';
+import { canCraft, count, upCost, upgrade, type Sim, type UpFam } from '../core/sim';
+import { STAGE, STAGES } from '../data/meta';
+import { equippedAcc, moneyFor, openChest, scoreOf, unlocked } from '../core/meta';
 import { sfx } from '../view/audio';
 import { enemyIcon, uiIcon, unitIcon } from '../view/sprites';
 import { revealChest } from './chest';
 import { $, closeModal, esc, on, openModal, shuffle } from './dom';
 import { rankOf, store, type Save } from './store';
 
-const KINDS: Kind[] = ['dust', 'pm', 'pollen', 'smoke', 'cold', 'flu', 'bact', 'resist', 'asthma'];
 const NL = String.fromCharCode(10);
 function multOf(u: UnitDef, k: Kind): number { const m = u.mult[k]; return m === undefined ? u.def : m; }
 
 
 export function unitInfo(u: UnitDef, n: number): string {
   const strong: string[] = [], none: string[] = [];
-  if (u.dmg > 0) for (const k of KINDS) { const m = multOf(u, k); if (m >= 1.3) strong.push(KIND_NAME[k]); else if (m <= 0) none.push(KIND_NAME[k]); }
+  if (u.dmg > 0) for (const k of stageOf(UNIT_STAGE[u.id]).kinds) { const m = multOf(u, k); if (m >= 1.3) strong.push(KIND_NAME[k]); else if (m <= 0) none.push(KIND_NAME[k]); }
   const chips = (strong.length ? `<span class='chip good'>강함 · ${strong.join(', ')}</span>` : '') + (none.length ? `<span class='chip none'>무효 · ${none.join(', ')}</span>` : '');
   return `<div class='ihead'><img class='pix' src='${unitIcon(u.id)}' alt=''><div><b><span class='tier t${u.tier}'>${TIER_NAME[u.tier]}</span> ${u.name}${n > 1 ? ' ×' + n : ''}</b><small>${FAM_NAME[u.fam]} · ${u.plain}</small></div></div>
     <p class='fact'>${u.fact}</p>${u.passive ? `<p class='passive'>효과 · ${u.passive}</p>` : ''}${chips ? `<div class='chips'>${chips}</div>` : ''}<p class='pit'>기사 주의 · ${u.pitfall}</p>`;
 }
-export function enemyInfo(id: string): string {
-  const e = ENEMY[id], good: string[] = [], bad: string[] = [];
-  for (const u of UNITS) { if (u.dmg <= 0) continue; const m = multOf(u, e.kind); if (m >= 1.3) good.push(u.name); else if (m <= 0) bad.push(u.name); }
-  if (e.kind === 'asthma') good.push('흡입 조절제');
-  if (e.kind === 'flu') good.push('독감 백신(면역 강화)');
+/** Enemy card. stage: the stage being played, so wrong-answer monsters list the units at hand. */
+export function enemyInfo(id: string, stage = ''): string {
+  const e = ENEMY[id], st = stageOf(stage || ENEMY_STAGE[id]), good: string[] = [], bad: string[] = [];
+  for (const u of st.units) { if (u.dmg <= 0) continue; const m = multOf(u, e.kind); if (m >= 1.3) good.push(u.name); else if (m <= 0) bad.push(u.name); }
+  good.push(...(st.kindHelp[e.kind] || []));
   const chips = (good.length ? `<span class='chip good'>잘 듣는다 · ${good.join(', ')}</span>` : '') + (bad.length ? `<span class='chip none'>안 듣는다 · ${bad.join(', ')}</span>` : '');
   return `<div class='ihead'><img class='pix' src='${enemyIcon(id, e.r)}' alt=''><div><b><span class='tier foe'>${e.boss ? '보스' : e.elite ? '정예' : '적'}</span> ${e.name}</b><small>${e.plain}</small></div></div>
     <p class='fact'>${e.fact}</p>${chips ? `<div class='chips'>${chips}</div>` : ''}${e.pitfall ? `<p class='pit'>기사 주의 · ${e.pitfall}</p>` : ''}`;
@@ -88,7 +88,7 @@ export function showUpgrade(sim: Sim): void {
   const render = (): void => {
     const m = openModal(`<div class='tag'>강화 · 골드 ${sim.gold}</div><h3>계열 전체의 피해를 올린다</h3>
       ${fams.map(f => { const lv = sim.up[f], cost = upCost(lv); return `<div class='uprow'><div><b>${FAM_NAME[f]}</b><small>Lv.${lv} · 피해 +${lv * 20}%</small></div><button class='up primary' ${lv >= 9 || sim.gold < cost ? 'disabled' : ''}>${lv >= 9 ? '최대' : cost + ' G'}</button></div>`; }).join('')}
-      <p class='hint'>예방 계열(마스크·백신)은 강화 대상이 아니다. 숫자를 늘려야 효과가 커진다.</p><button class='go'>닫기</button>`, 'upgrade');
+      <p class='hint'>예방 계열(${sim.st.units.filter(u => u.fam === 'prevent').map(u => u.name).join(', ')})은 강화 대상이 아니다. 보드에 두기만 해도 효과가 난다.</p><button class='go'>닫기</button>`, 'upgrade');
     on(m, '.up', (_b, i) => { if (upgrade(sim, fams[i])) render(); });
     on(m, '.go', closeModal);
   };
@@ -97,20 +97,23 @@ export function showUpgrade(sim: Sim): void {
 
 /** Card for a mythic in the left bar: what it needs, what you already have, and the relation it stands for. */
 export function recipeInfo(r: Recipe, sim: Sim): string {
-  const u = UNIT[r.id], ready = canCraft(sim, r);
-  const need = r.needs.map(id => `<span class='ing ${count(sim, id) > 0 ? 'have' : ''}'><img class='pix sm' src='${unitIcon(id)}' alt=''>${UNIT[id].name}<i class='tier t${UNIT[id].tier}'>${TIER_NAME[UNIT[id].tier]}</i></span>`).join('');
+  const u = UNIT[r.id], ready = canCraft(sim, r), seen: Record<string, number> = {};
+  const need = r.needs.map(id => `<span class='ing ${count(sim, id) >= (seen[id] = (seen[id] || 0) + 1) ? 'have' : ''}'><img class='pix sm' src='${unitIcon(id)}' alt=''>${UNIT[id].name}<i class='tier t${UNIT[id].tier}'>${TIER_NAME[UNIT[id].tier]}</i></span>`).join('');
   return `<div class='ihead'><img class='pix' src='${unitIcon(r.id)}' alt=''><div><b><span class='tier t4'>신화</span> ${u.name}</b><small>${u.plain}</small></div></div>
-    <div class='ings'>${need}</div><p class='fact'>${r.link}</p><p class='passive'>${ready ? '재료가 다 모였다. 아이콘을 누르면 바로 소환!' : '재료 3종을 하나씩 모으면 왼쪽 아이콘이 빛난다. 그때 누르면 소환.'}</p>`;
+    <div class='ings'>${need}</div><p class='fact'>${r.link}</p><p class='passive'>${ready ? '재료가 다 모였다. 아이콘을 누르면 바로 소환!' : '재료가 모두 모이면 왼쪽 아이콘이 빛난다. 그때 누르면 소환. 같은 유닛 2개가 필요한 재료도 있다.'}</p>`;
 }
 function notebookBody(save: Save, tab: number): string {
   if (tab === 0) {
-    return `<h4>유닛 ${save.seenUnits.length}/${UNITS.length}</h4>` + UNITS.map(u => (save.seenUnits.includes(u.id) ? `<div class='entry'>${unitInfo(u, 1)}</div>` : `<div class='entry lock'>??? · ${TIER_NAME[u.tier]}</div>`)).join('')
-      + `<h4>적 ${save.seenEnemies.length}/${ENEMIES.length}</h4>` + ENEMIES.map(e => (save.seenEnemies.includes(e.id) ? `<div class='entry'>${enemyInfo(e.id)}</div>` : `<div class='entry lock'>???</div>`)).join('');
+    return STAGES.filter(sd => sd.open).map(sd => {
+      const st = stageOf(sd.id), nu = st.units.filter(u => save.seenUnits.includes(u.id)).length, ne = st.enemies.filter(e => save.seenEnemies.includes(e.id)).length;
+      return `<h4>${sd.n}단계 ${sd.name} · 유닛 ${nu}/${st.units.length}</h4>` + st.units.map(u => (save.seenUnits.includes(u.id) ? `<div class='entry'>${unitInfo(u, 1)}</div>` : `<div class='entry lock'>??? · ${TIER_NAME[u.tier]}</div>`)).join('')
+        + `<h4>${sd.n}단계 ${sd.name} · 적 ${ne}/${st.enemies.length}</h4>` + st.enemies.map(e => (save.seenEnemies.includes(e.id) ? `<div class='entry'>${enemyInfo(e.id)}</div>` : `<div class='entry lock'>???</div>`)).join('');
+    }).join('');
   }
   if (tab === 1) {
-    const rs = RECIPES.filter(r => save.recipes.includes(r.id)).map(r => `<li>${r.link}<small>${r.expl}</small></li>`), ls = LINKS.filter(l => save.links.includes(l.id)).map(l => `<li>${l.text}</li>`);
+    const rs = ALL_RECIPES.filter(r => save.recipes.includes(r.id)).map(r => `<li>${r.link}<small>${r.expl}</small></li>`), ls = ALL_LINKS.filter(l => save.links.includes(l.id)).map(l => `<li>${l.text}</li>`);
     const all = rs.concat(ls);
-    return `<p class='hint'>발견한 관계는 기획의 재료다. 두 개 이상을 이으면 기획 기사가 된다.</p><ul class='links'>${all.join('') || `<li class='lock'>아직 발견한 관계가 없다</li>`}</ul><p class='hint'>아직 못 찾은 관계 ${RECIPES.length + LINKS.length - all.length}개</p>`;
+    return `<p class='hint'>발견한 관계는 기획의 재료다. 두 개 이상을 이으면 기획 기사가 된다.</p><ul class='links'>${all.join('') || `<li class='lock'>아직 발견한 관계가 없다</li>`}</ul><p class='hint'>아직 못 찾은 관계 ${ALL_RECIPES.length + ALL_LINKS.length - all.length}개</p>`;
   }
   if (tab === 2) {
     const ws = CARDS.filter(c => (save.wrong[c.id] || 0) > 0);
@@ -151,15 +154,16 @@ function countUp(el: HTMLElement, to: number): void {
 /** Deadline: every run ends with a short article built from what the player saw. */
 export function showDeadline(sim: Sim, save: Save, done: (again: boolean) => void): void {
   const win = sim.over === 2, wave = sim.wave;
-  const pool = FACTS.filter(f => f.minWave <= wave);
+  const stage = STAGE[sim.stage] ? sim.stage : 'airway', st = STAGE[stage], mine = (x: { st?: string }): boolean => (x.st || 'airway') === stage;
+  const pool = FACTS.filter(f => mine(f) && f.minWave <= wave);
   const facts = shuffle(shuffle(pool.filter(f => f.ok)).slice(0, 4).concat(shuffle(pool.filter(f => !f.ok)).slice(0, 2)));
   const need = Math.min(3, facts.filter(f => f.ok).length);
-  const set = HEADSETS.filter(h => h.minWave <= wave).pop() || HEADSETS[0], heads = shuffle(set.opts);
-  const links = RECIPES.filter(r => save.recipes.includes(r.id)).map(r => r.link).concat(LINKS.filter(l => save.links.includes(l.id)).map(l => l.text));
+  const sets = HEADSETS.filter(mine), set = sets.filter(h => h.minWave <= wave).pop() || sets[0], heads = shuffle(set.opts);
+  const links = ALL_RECIPES.filter(r => save.recipes.includes(r.id)).map(r => r.link).concat(ALL_LINKS.filter(l => save.links.includes(l.id)).map(l => l.text));
   let picked: number[] = [], head = -1;
 
-  // Rewards are paid once, here: money for every run, a stage chest for a clear.
-  const stage = STAGE[save.stage] ? save.stage : 'airway', st = STAGE[stage];
+  // Rewards are paid once, here: money for every run, a stage chest for a clear. The first clear opens the next stage.
+  const next = STAGES[STAGES.indexOf(st) + 1], opens = !!next && next.open && win && !unlocked(next.id, save.clears);
   const sc = scoreOf({ wave, win, kills: sim.kills, deskOk: sim.deskOk, bestCombo: sim.bestCombo, dmgTotal: sim.dmgTotal });
   const money = moneyFor(sc.total), best0 = save.bestScore[stage] || 0, newBest = sc.total > best0;
   save.money += money;
@@ -176,7 +180,7 @@ export function showDeadline(sim: Sim, save: Save, done: (again: boolean) => voi
       <div class='score'><small>점수</small><b class='cnt'>0</b>${newBest ? `<span class='best'>최고 기록!</span>` : `<span class='prev'>최고 ${fmt(best0)}</span>`}</div>
       <details class='parts'><summary>점수 내역</summary><ul>${sc.parts.map(p => `<li><span>${p[0]}</span><b>${fmt(p[1])}</b></li>`).join('')}</ul></details>
       <h4 class='dmgh'>누적 피해 <b>${fmt(sim.dmgTotal)}</b></h4><ul class='dmg'>${rows || `<li class='lock'>기록된 피해가 없다</li>`}</ul>
-      <div class='rwd'><span class='pill'><img src='${uiIcon('money')}' alt=''>원고료 <b>+${fmt(money)}</b></span>${win ? `<span class='pill gold'><img src='${uiIcon('chest')}' alt=''>${st.name} 상자 <b>+1</b></span>` : ''}</div>
+      <div class='rwd'><span class='pill'><img src='${uiIcon('money')}' alt=''>원고료 <b>+${fmt(money)}</b></span>${win ? `<span class='pill gold'><img src='${uiIcon('chest')}' alt=''>${st.name} 상자 <b>+1</b></span>` : ''}${opens && next ? `<span class='pill gold'><img src='${uiIcon('swords')}' alt=''>${next.n}단계 ${next.name} <b>열림!</b></span>` : ''}</div>
       ${win ? `<div class='chestbox'><img class='bigchest' src='${uiIcon('chest')}' alt=''><button class='openc primary'>상자 열기</button></div><div class='rvhost'></div>` : `<p class='hint'>클리어하면 ${st.name} 상자를 얻는다. 원고료를 모아 홈의 상자 버튼에서 살 수도 있다.</p>`}
       <ul class='stats'><li>처치 <b>${sim.kills}</b></li><li>최고 콤보 <b>${sim.bestCombo}</b></li><li>데스크 콜 <b>${sim.deskOk}/${sim.deskAll}</b></li><li>신화 <b>${sim.mythics}</b></li><li>오남용 <b>${sim.misuseTotal}</b></li></ul>
       <p class='hint'>판은 끝났지만 기사는 남는다. 본 것으로 마감하자.</p><button class='go primary'>마감하러 가기</button>`, 'deadline');
@@ -220,7 +224,8 @@ export function showDeadline(sim: Sim, save: Save, done: (again: boolean) => voi
     const score = Math.max(0, Math.min(3, Math.round(((okN - badN) / Math.max(1, need)) * 3))) + (h.ok ? 1 : 0) + (lead.length >= 20 ? 1 : 0);
     const xp = wave * 10 + (win ? 200 : 0) + sim.deskOk * 10 + score * 40;
     const before = rankOf(save.xp).name;
-    save.runs++; save.best = Math.max(save.best, wave); if (win) save.wins++; save.xp += xp;
+    save.runs++; if (win) save.wins++; save.xp += xp;
+    if (stage === 'airway') save.best = Math.max(save.best, wave); // legacy stage-1 record from before bestWave per stage
     save.articles.push({ date: new Date().toISOString().slice(0, 10), wave, win, headline: h.text, facts: mine.map(f => f.text), lead, plan, score });
     if (save.articles.length > 30) save.articles.shift();
     store(save);

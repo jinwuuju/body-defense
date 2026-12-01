@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { UNIT } from '../src/data/defs';
 import { ACCS, ATTEND, CHEST_PRICE, RARITY_W, SKINS, SKIN_MAX_LV, STAGE, STAGES } from '../src/data/meta';
-import { attend, buyChest, canAttend, dayKey, equip, equippedAcc, openChest, scoreOf, simMods, skinValue, stageSkins, type Meta } from '../src/core/meta';
+import { attend, buyChest, canAttend, dayKey, equip, equippedAcc, latestUnlocked, openChest, scoreOf, simMods, skinValue, stageSkins, unlocked, type Meta } from '../src/core/meta';
 import { rng } from '../src/core/sim';
 
 const fresh = (): Meta => ({ money: 0, chests: {}, skins: {}, equip: {}, attendLast: '', attendCount: 0, newSkins: [] });
@@ -43,9 +43,16 @@ describe('chests', () => {
   });
   it('cannot open a stage that has no skins yet', () => {
     const m = fresh();
-    m.chests.stomach = 1;
-    expect(openChest(m, 'stomach', rng(1))).toBeNull();
-    expect(m.chests.stomach).toBe(1);
+    m.chests.gut = 1;
+    expect(openChest(m, 'gut', rng(1))).toBeNull();
+    expect(m.chests.gut).toBe(1);
+  });
+  it('stage 2 chests hold only stage 2 skins', () => {
+    const m = fresh(), r = rng(13);
+    m.chests.stomach = 200;
+    for (let i = 0; i < 200; i++) expect(openChest(m, 'stomach', r)!.skin.stage).toBe('stomach');
+    expect(Object.keys(m.equip).every(u => STAGE.stomach.units.includes(u))).toBe(true);
+    expect(stageSkins('stomach').length).toBe(30);
   });
   it('buys with money', () => {
     const m = fresh();
@@ -80,7 +87,7 @@ describe('attendance', () => {
     for (let i = 0; i < 9; i++) {
       const day = dayKey(new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + i));
       expect(canAttend(m, day)).toBe(true);
-      const r = attend(m, day)!;
+      const r = attend(m, day, 'airway')!;
       expect(r.day).toBe(i % ATTEND.length);
       expect(attend(m, day)).toBeNull();
       money += r.reward.money || 0; chests += r.reward.chest || 0;
@@ -89,6 +96,21 @@ describe('attendance', () => {
     expect(m.money).toBe(money);
     expect(m.chests.airway).toBe(chests);
     expect(dayKey(new Date(2026, 0, 5))).toBe('2026-01-05');
+  });
+});
+
+describe('stage unlock', () => {
+  it('opens a stage after clearing the one before it, and only when it has content', () => {
+    expect(unlocked('airway', {})).toBe(true);
+    expect(unlocked('stomach', {})).toBe(false);
+    expect(unlocked('stomach', { airway: 1 })).toBe(true);
+    expect(unlocked('gut', { airway: 1, stomach: 3 })).toBe(false);
+    expect(unlocked('nowhere', { airway: 1 })).toBe(false);
+    expect(latestUnlocked({})).toBe('airway');
+    expect(latestUnlocked({ airway: 2 })).toBe('stomach');
+    const m = fresh();
+    for (let i = 0; i < 2; i++) attend(m, '2026-12-0' + (i + 1), latestUnlocked({ airway: 1 }));
+    expect(m.chests.stomach).toBe(1);
   });
 });
 

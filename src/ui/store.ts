@@ -54,12 +54,13 @@ export function rankOf(xp: number): { name: string; next: number } {
   return { name, next };
 }
 
-/** Spaced repetition: cards answered wrong come back first, then the least-seen card of the type in rotation. */
-export function pickCard(save: Save, turn: number): Card {
+/** Spaced repetition: cards answered wrong (any stage) come back first, then the least-seen card of the type in rotation from this stage. */
+export function pickCard(save: Save, turn: number, stage = 'airway'): Card {
   const wrong = CARDS.filter(c => (save.wrong[c.id] || 0) > 0);
   if (wrong.length && Math.random() < 0.5) return wrong[Math.floor(Math.random() * wrong.length)];
   const types: CardType[] = ['term', 'judge', 'title', 'number'];
-  const pool = CARDS.filter(c => c.type === types[turn % 4]);
+  const type = types[turn % 4], here = CARDS.filter(c => c.type === type && (!c.st || c.st === stage));
+  const pool = here.length ? here : CARDS.filter(c => c.type === type);
   const seen = (c: Card): number => { const s = save.card[c.id]; return s ? s.ok + s.no : 0; };
   const min = Math.min(...pool.map(seen)), least = pool.filter(c => seen(c) === min);
   return least[Math.floor(Math.random() * least.length)];

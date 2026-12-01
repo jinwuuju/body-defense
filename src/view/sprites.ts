@@ -1,6 +1,6 @@
 // Code-drawn pixel sprites (same approach as the reporter RPG: no image files, shared outline rule).
 import { ellipse, hash2, hex, makeCanvas, mix, outline, px, rect, shade, type Ctx } from '../art/pixel';
-import { UNIT, ZONES, type ZoneDef } from '../data/defs';
+import { UNIT, stageOf, type ZoneDef } from '../data/defs';
 import { TIER_LOOK } from './tiers';
 import { COLS, PH, PW, PX0, PY0, ROWS, cellCenter } from '../core/sim';
 import { MAP_H, MAP_W, type Layout } from './layout';
@@ -136,6 +136,133 @@ const UNIT_PAINT: Record<string, UnitPaint> = {
     rect(g, 8, 4 - f, 3, 9, '#ffffff'); rect(g, 5, 7 - f, 9, 3, '#ffffff'); rect(g, 4, 4 - f, 2, 1, shade(c, 0.5));
     rect(g, 7, 8 - f, 1, 2, EYE); rect(g, 11, 8 - f, 1, 2, EYE);
   },
+
+  // Stage 2: esophagus and stomach. Common: simple beans and drops; legend and mythic: tools, emblems, more parts.
+  saliva: (g, f) => {
+    const c = '#a9dcf5';
+    ellipse(g, 9, 12, 6, 5, shade(c, -0.25)); ellipse(g, 9, 11, 6, 5, c);
+    px(g, 9, 2 + f, c); rect(g, 8, 3 + f, 3, 2, c); rect(g, 7, 5 + f, 5, 2, c);
+    rect(g, 5, 8, 2, 1, '#eaf8ff'); px(g, 5, 9, '#eaf8ff');
+    face(g, 10, '#f39a92'); feet(g, '#6fa9c9');
+    px(g, 16, 5 - f, '#ffffff'); ellipse(g, 16, 9 + f, 1, 1, '#dff3ff');
+  },
+  peri: (g, f) => {
+    const c = '#e98b84', d = shade(c, -0.3);
+    bean(g, 9, 11, 6, 5, c);
+    rect(g, 4, 13 + f, 11, 1, d); rect(g, 5, 15 - f, 9, 1, d);
+    rect(g, 1, 10 - f, 2, 3, c); px(g, 1, 9 - f, shade(c, 0.4)); rect(g, 16, 10 + f, 2, 3, c); px(g, 17, 9 + f, shade(c, 0.4));
+    face(g, 9, '#ffb3a8'); feet(g, '#b85c5c');
+  },
+  gmucus: (g, f) => {
+    const c = '#eef1f8';
+    ellipse(g, 9, 12, 7, 4, '#bcc8dc'); ellipse(g, 9, 11, 7, 4, c); ellipse(g, 9, 8, 5, 3, c);
+    rect(g, 6, 6, 2, 1, '#ffffff'); rect(g, 3, 13, 13, 1, '#d6deec');
+    rect(g, 1, 11 + f, 1, 2, c); px(g, 17, 12 - f, '#d6deec');
+    face(g, 9, '#f3a0a0');
+  },
+  gacid: (g, f) => {
+    rect(g, 7, 1, 5, 1, '#b8c9bd'); rect(g, 7, 2, 5, 3, '#e6f2ea'); rect(g, 8, 2, 1, 3, '#ffffff');
+    ellipse(g, 9, 10, 7, 6, '#d6efdc');
+    ellipse(g, 9, 12, 6, 3, '#8fd14f'); rect(g, 3, 10, 13, 1, '#b5e36e');
+    px(g, 6, 12 - f, '#d8f5a8'); px(g, 12, 11 + f, '#d8f5a8'); px(g, 9, 13 - f, '#e8ffc0');
+    eyes(g, 6, 6); px(g, 9, 9, '#4f7a22'); px(g, 4, 8, '#f39a92'); px(g, 14, 8, '#f39a92');
+    feet(g, '#6f9a52');
+  },
+  iga: (g, f) => {
+    const c = '#62c9b8', tip = '#d9fff6';
+    for (const [x, d] of [[5, 0], [13, f]]) {
+      rect(g, x - 1, 6 - d, 2, 8 + d, c);
+      rect(g, x - 3, 5 - d, 2, 3, c); rect(g, x + 1, 5 - d, 2, 3, c);
+      px(g, x - 3, 4 - d, tip); px(g, x + 2, 4 - d, tip);
+    }
+    rect(g, 4, 14, 11, 2, shade(c, -0.2)); ellipse(g, 9, 12, 3, 3, c);
+    rect(g, 7, 11, 1, 2, EYE); rect(g, 11, 11, 1, 2, EYE); px(g, 9, 14, '#c4566a');
+    feet(g, '#3f9c8c');
+  },
+  habit: (g, f) => {
+    const c = '#9fb7f0';
+    bean(g, 8, 11, 5, 6, c); rect(g, 3, 13, 10, 1, shade(c, -0.25));
+    eyes(g, 5, 9); px(g, 4, 12, '#f39a92'); px(g, 12, 12, '#f39a92'); px(g, 8, 12, '#c4566a');
+    ellipse(g, 15, 6, 3, 3, '#fff6ee'); px(g, 15, 3, '#e0475a'); rect(g, 15, 5 - f, 1, 2, EYE); rect(g, 15, 6, 2 - f, 1, EYE);
+    feet(g, '#6f83c0');
+  },
+  les: (g, f) => {
+    const c = '#d8707c';
+    ellipse(g, 9, 11, 8, 6, shade(c, -0.3)); ellipse(g, 9, 10, 8, 6, c);
+    for (let i = 0; i < 5; i++) rect(g, 3 + i * 3, 13, 1, 2, shade(c, -0.18));
+    ellipse(g, 9, 11, 3, 1 + f, '#5a1e2c'); rect(g, 7, 11, 5, 1, '#8a3444');
+    rect(g, 0, 8 - f, 2, 4, c); rect(g, 0, 6 - f, 3, 2, shade(c, 0.25));
+    rect(g, 17, 8 - f, 2, 4, c); rect(g, 16, 6 - f, 3, 2, shade(c, 0.25));
+    eyes(g, 6, 6); px(g, 5, 9, '#ffb3bd'); px(g, 13, 9, '#ffb3bd');
+    rect(g, 6, 4, 2, 1, shade(c, 0.5));
+    feet(g, '#9a4650');
+  },
+  lympho: (g, f) => {
+    ellipse(g, 9, 11, 7, 6, '#bfc1f2'); ellipse(g, 9, 10, 7, 6, '#e4e5ff');
+    ellipse(g, 9, 10, 5, 5, '#6d63c9'); px(g, 7, 7, '#8f86e6'); px(g, 12, 13, '#5a51ad');
+    for (const [x, d] of [[6, 0], [9, f], [12, 0]]) { rect(g, x, 2 + d, 1, 3 - d, '#c9c4ff'); px(g, x - 1, 1 + d, '#c9c4ff'); px(g, x + 1, 1 + d, '#c9c4ff'); }
+    rect(g, 6, 8, 2, 3, '#ffffff'); rect(g, 11, 8, 2, 3, '#ffffff'); rect(g, 7, 9, 1, 2, EYE); rect(g, 11, 9, 1, 2, EYE);
+    px(g, 9, 12, '#ffb3c6');
+    feet(g, '#8f86c9');
+  },
+  screen: (g, f) => {
+    rect(g, 3, 3, 11, 14, '#8a6a4a'); rect(g, 4, 4, 9, 12, '#fff6ee');
+    rect(g, 6, 2, 5, 2, '#c9d2da'); rect(g, 7, 1, 3, 1, '#c9d2da');
+    rect(g, 7, 6, 1, 2, EYE); rect(g, 10, 6, 1, 2, EYE); px(g, 6, 8, '#f39a92'); px(g, 11, 8, '#f39a92'); px(g, 8, 9, '#c4566a'); px(g, 9, 9, '#c4566a');
+    px(g, 5, 11, '#4fbf7a'); rect(g, 7, 11, 4, 1, '#c9bfb4'); px(g, 5, 13, '#4fbf7a'); rect(g, 7, 13, 3, 1, '#c9bfb4');
+    ellipse(g, 15, 9 + f, 3, 3, '#5d7a96'); ellipse(g, 15, 9 + f, 2, 2, '#cfeeff'); px(g, 14, 8 + f, '#ffffff'); rect(g, 17, 12 + f, 2, 3, '#8a6a4a');
+  },
+  erad: (g, f) => {
+    ellipse(g, 6, 10 - f, 4, 4, '#4fbf7a'); ellipse(g, 12, 10 - f, 4, 4, '#fff6ee');
+    rect(g, 6, 6 - f, 3, 9, '#4fbf7a'); rect(g, 9, 6 - f, 4, 9, '#fff6ee'); rect(g, 4, 7 - f, 3, 1, '#a8ecc0');
+    eyes(g, 6, 9 - f); px(g, 9, 13 - f, '#c4566a');
+    ellipse(g, 2, 4 + f, 2, 2, '#ffd27a'); rect(g, 1, 4 + f, 3, 1, '#d9a23a');
+    ellipse(g, 16, 3 - f, 2, 2, '#8fb0ff'); rect(g, 15, 3 - f, 3, 1, '#5f80d6');
+    feet(g, '#b9b0a8');
+  },
+  ppi: (g, f) => {
+    const c = '#7d8cf0';
+    rect(g, 4, 3, 11, 9, c); rect(g, 5, 12, 9, 2, c); rect(g, 6, 14, 7, 1, c); rect(g, 8, 15, 3, 1, c);
+    rect(g, 4, 3, 11, 1, shade(c, 0.4)); rect(g, 4, 10, 11, 1, shade(c, -0.25));
+    rect(g, 7, 6, 1, 2, EYE); rect(g, 11, 6, 1, 2, EYE); px(g, 6, 8, '#ffb3c6'); px(g, 12, 8, '#ffb3c6');
+    rect(g, 8, 11, 3, 3, '#ffe27a'); px(g, 8, 10, '#ffe27a'); px(g, 10, 10, '#ffe27a'); px(g, 9, 12, '#7a5a18');
+    px(g, 17, 5 + f, '#9bd35a'); px(g, 18, 7 + f, '#9bd35a'); px(g, 17, 9 - f, '#ff8a8a');
+  },
+  endo: (g, f) => {
+    for (let i = 0; i < 6; i++) rect(g, 5 + ((i + f) % 2), 12 + i, 3, 1, '#3e4460');
+    ellipse(g, 9, 8, 6, 5, '#4f5677'); ellipse(g, 9, 7, 6, 4, '#7880a8'); rect(g, 6, 4, 3, 1, '#aab2d8');
+    rect(g, 6, 6, 2, 3, '#ffffff'); rect(g, 10, 6, 2, 3, '#ffffff'); rect(g, 7, 7, 1, 2, EYE); rect(g, 11, 7, 1, 2, EYE);
+    px(g, 9, 10, '#ffb3c6');
+    rect(g, 15, 6, 2, 4, '#3e4460'); rect(g, 16, 7, 1, 2, '#bff3ff');
+    px(g, 18, 7 + f, '#ffffff'); if (f) { px(g, 18, 5, '#fff3b0'); px(g, 18, 10, '#fff3b0'); }
+  },
+  antireflux: (g, f) => {
+    const c = '#f0a0a8';
+    rect(g, 5, 2, 9, 14, shade(c, -0.25)); rect(g, 5, 2, 8, 14, c); ellipse(g, 9, 2, 4, 1, shade(c, 0.3));
+    for (let y = 4; y < 15; y += 3) { const o = (Math.floor(y / 3) + f) % 2; rect(g, 6 + o, y, 6, 1, shade(c, 0.35)); }
+    rect(g, 3, 12, 13, 3, '#d8707c'); rect(g, 3, 12, 13, 1, '#ffd0d6');
+    eyes(g, 6, 6); px(g, 5, 9, '#ff8fa0'); px(g, 13, 9, '#ff8fa0'); px(g, 9, 9, '#c4566a');
+    ellipse(g, 17, 5 - f, 2, 2, '#bfe6ff'); px(g, 17, 2 - f, '#bfe6ff'); px(g, 16, 4 - f, '#ffffff');
+    ellipse(g, 1, 9 + f, 1, 1, '#bfe6ff');
+    feet(g, '#b85c66');
+  },
+  mucwall: (g, f) => {
+    ellipse(g, 9, 9, 8, 8, '#cfd8ea'); ellipse(g, 9, 8, 8, 7, '#eef3fb'); ellipse(g, 9, 8, 6, 5, '#f8fbff');
+    rect(g, 2, 11, 15, 1, '#c9d6ea'); rect(g, 3, 13, 13, 1, '#c9d6ea');
+    rect(g, 9, 5, 1, 3, '#62c9b8'); px(g, 8, 4, '#62c9b8'); px(g, 10, 4, '#62c9b8'); px(g, 7, 3, '#62c9b8'); px(g, 11, 3, '#62c9b8');
+    eyes(g, 5, 7, 7); px(g, 9, 10, '#c4566a'); px(g, 4, 10, '#f39a92'); px(g, 14, 10, '#f39a92');
+    px(g, 18, 2 + f * 2, '#9bd35a'); px(g, 17, 3 + f * 2, '#9bd35a');
+    feet(g, '#9aa8c4');
+  },
+  hpguard: (g, f) => {
+    const c = '#5fc28a';
+    ellipse(g, 9, 9, 8, 8, shade(c, -0.3)); ellipse(g, 9, 8, 8, 7, c); ellipse(g, 9, 7, 6, 5, shade(c, 0.35));
+    for (const [x, y] of [[6, 6], [7, 5], [8, 6], [9, 7], [10, 6], [11, 5], [12, 6]]) px(g, x, y, '#b07a3a');
+    px(g, 5, 5, '#8a5a24'); px(g, 5, 7, '#8a5a24');
+    for (let i = 0; i < 7; i++) px(g, 6 + i, 3 + i, '#e0475a');
+    rect(g, 6, 10, 1, 2, EYE); rect(g, 12, 10, 1, 2, EYE); px(g, 9, 13, '#c4566a');
+    rect(g, 4, 15, 3, 2 + f, '#e0475a'); rect(g, 12, 15, 3, 3 - f, '#e0475a');
+  },
 };
 
 function evil(g: Ctx, c: number, y: number, d: number, s = 2): void {
@@ -153,6 +280,13 @@ function virus(g: Ctx, c: number, r: number, body: string, knob: string, f: numb
 }
 function crown(g: Ctx, c: number, y: number): void {
   rect(g, c - 4, y + 1, 9, 2, '#ffd24a'); px(g, c - 4, y, '#ffd24a'); px(g, c, y, '#ffd24a'); px(g, c + 4, y, '#ffd24a'); px(g, c, y + 1, '#ff7a8a');
+}
+
+/** Helicobacter: a short spiral rod with a tuft of flagella at one end. */
+function helico(g: Ctx, c: number, f: number, body: string, dark: string): void {
+  for (let i = 0; i < 3; i++) { const y = c - 2 + i * 2; rect(g, c - 9, y + (i === 1 ? f : 0), 3, 1, dark); px(g, c - 10, y - 1 + (i === 1 ? 0 : f), dark); }
+  for (let i = 0; i < 6; i++) ellipse(g, c - 5 + i * 2, c + Math.round(Math.sin(i * 1.2 + f * 0.8) * 2), 2, 2, i % 2 ? body : shade(body, 0.12));
+  evil(g, c + 1, c - 1, 2);
 }
 
 type EnemyPaint = (g: Ctx, c: number, r: number, f: number) => void;
@@ -210,7 +344,67 @@ const ENEMY_PAINT: Record<string, EnemyPaint> = {
     ellipse(g, c - 10, c + 10, 1, 2, '#8fd0ff'); ellipse(g, c + 10, c + 9, 1, 2, '#8fd0ff');
     crown(g, c, 1);
   },
+
+  // Stage 2: esophagus and stomach
+  chunk: (g, c, r, f) => {
+    bean(g, c, c + 1, r, r - 1, '#d9a066'); ellipse(g, c - r + 1, c + f, 2, 2, '#e8b77d'); ellipse(g, c + r - 1, c + 2, 2, 2, '#c98f55');
+    px(g, c + 2, c - 3, '#6cbf4a'); px(g, c + 3, c - 3, '#86d05e'); px(g, c + 3, c - 4, '#6cbf4a');
+    px(g, c - 3, c + 3, '#b07a42'); px(g, c + 1, c + 4, '#b07a42'); evil(g, c, c - 1, 2);
+  },
+  salty: (g, c, _r, f) => {
+    rect(g, c - 4, c - 3, 9, 8, '#d6d8e2'); rect(g, c - 4, c - 4, 9, 7, '#f6f6fa'); rect(g, c - 3, c - 4, 7, 1, '#ffffff');
+    px(g, c - 5, c - 4 + f, '#ffffff'); px(g, c + 5, c - 2 - f, '#ffffff'); px(g, c + 4, c - 6 + f, '#e6e8f0');
+    evil(g, c, c - 2, 2); rect(g, c - 1, c + 2, 3, 1, EYE);
+  },
+  acid: (g, c, _r, f) => {
+    ellipse(g, c, c + 1, 2, 2, '#7fbf3a'); ellipse(g, c, c, 2, 2, '#9bd35a'); px(g, c, c - 3, '#9bd35a'); rect(g, c - 1, c - 2, 3, 1, '#9bd35a');
+    px(g, c - 1, c - 1, '#e8ffc0'); px(g, c - 1, c + 1, EYE); px(g, c + 1, c + 1, EYE);
+    px(g, c + 3, c - 2 - f, '#d8f5a8');
+  },
+  germ: (g, c, _r, f) => {
+    for (let i = 0; i < 3; i++) { const w = i % 2 === f ? 0 : 1; px(g, c - 8 + w, c - 1 + i, '#c97a30'); px(g, c + 8 - w, c - 1 + i, '#c97a30'); }
+    bean(g, c, c, 6, 3, '#f0a050'); px(g, c - 3, c + 2, '#d98a3a'); px(g, c + 4, c + 1, '#d98a3a');
+    evil(g, c, c - 1, 2);
+  },
+  nsaid: (g, c, _r, f) => {
+    ellipse(g, c, c + 1, 5, 4, '#d9cfe0'); ellipse(g, c, c, 5, 4, '#f6f0f6'); rect(g, c - 4, c, 9, 1, '#d0c4d6');
+    ellipse(g, c + 3, c - 2, 2, 1, '#ffc8dc');
+    evil(g, c, c - 3, 2); rect(g, c - 1, c + 2, 3, 1, EYE); px(g, c - 1 - f, c + 3, EYE);
+  },
+  hp: (g, c, _r, f) => helico(g, c, f, '#d0a84a', '#a8822e'),
+  hpres: (g, c, _r, f) => {
+    helico(g, c, f, '#9a7ae0', '#6f50b8');
+    rect(g, c - 2, c + 3, 5, 4, '#e6e9f2'); rect(g, c, c + 4, 1, 2, '#8a66d0'); rect(g, c - 1, c + 5, 3, 1, '#8a66d0');
+  },
+  feast: (g, c, _r, f) => {
+    ellipse(g, c, c - 1, 7, 5, '#f2c46a'); ellipse(g, c - 3, c - 3, 3, 2, '#c97a3a'); ellipse(g, c + 3, c - 4, 3, 2, '#e8a040'); px(g, c, c - 6, '#6cbf4a'); px(g, c + 1, c - 6, '#86d05e');
+    ellipse(g, c, c + 4, 8, 4, '#a83a3a'); rect(g, c - 8, c + 1, 17, 2, '#d0504a'); rect(g, c - 7, c + 1, 15, 1, '#ff8a7a');
+    for (let i = 0; i < 3; i++) { px(g, c - 4 + i * 4, c - 9 - ((i + f) % 2), '#ffffff'); px(g, c - 3 + i * 4, c - 11 + ((i + f) % 2), '#f0f0f6'); }
+    evil(g, c, c + 3, 3, 3);
+  },
+  bossReflux: (g, c, r, f) => {
+    ellipse(g, c, c + 3, r, r - 3, '#5f9a2a'); ellipse(g, c, c + 2, r, r - 3, '#8fcf48');
+    for (let i = 0; i < 5; i++) { const x = c - 8 + i * 4, h = 4 + ((i + f) % 2) * 3 + (i === 2 ? 2 : 0); rect(g, x - 1, c - 4 - h, 3, h + 2, i % 2 ? '#b5e36e' : '#9bd35a'); px(g, x, c - 5 - h, '#e8ffc0'); }
+    ellipse(g, c, c + 6, 5, 2 + f, '#2a4a12'); rect(g, c - 3, c + 5, 2, 1, '#ffffff'); rect(g, c + 2, c + 5, 2, 1, '#ffffff');
+    evil(g, c, c - 2, 4, 3); crown(g, c, 1);
+  },
+  bossHp: (g, c, _r, f) => {
+    for (let i = 0; i < 4; i++) { const y = c - 4 + i * 3; rect(g, c - 16, y + ((i + f) % 2), 4, 1, '#8a6a22'); px(g, c - 17, y - 1 + f, '#8a6a22'); }
+    for (let i = 0; i < 8; i++) ellipse(g, c - 10 + i * 3, c + Math.round(Math.sin(i * 0.9 + f * 0.6) * 4), 4, 4, i % 2 ? '#d0a84a' : '#e0bc62');
+    evil(g, c + 1, c - 2, 4, 3); rect(g, c - 2, c + 4, 7, 2, EYE); px(g, c, c + 4, '#ffffff'); px(g, c + 3, c + 4, '#ffffff');
+    for (const [x, y] of [[c - 12, c - 9], [c + 12, c - 8], [c + 14, c + 6]]) { ellipse(g, x, y - f, 2, 2, '#e8f6ff'); px(g, x - 1, y - 1 - f, '#ffffff'); }
+    crown(g, c, 1);
+  },
+  bossUlcer: (g, c, r, f) => {
+    ellipse(g, c, c + 1, r, r - 3, '#a0323c'); ellipse(g, c, c, r, r - 3, '#d0505a'); ellipse(g, c, c - 1, r - 2, r - 5, '#e07078');
+    ellipse(g, c, c + 2, r - 5, r - 7, '#5a1626'); ellipse(g, c, c + 3, r - 8, r - 10, '#e8d8b0');
+    for (const [x, d] of [[c - 4, 0], [c + 3, 1]]) { const y = c + 9 + ((d + f) % 2) * 2; rect(g, x, y, 2, 2, '#d0202a'); px(g, x, y - 1, '#d0202a'); px(g, x, y, '#ff8a8a'); }
+    evil(g, c, c - 7, 4, 3); crown(g, c, 1);
+  },
 };
+
+/** Ids that have their own pixel art (for tests: every unit and enemy must). */
+export function painted(): { units: string[]; enemies: string[] } { return { units: Object.keys(UNIT_PAINT), enemies: Object.keys(ENEMY_PAINT) }; }
 
 const cache = new Map<string, HTMLCanvasElement>();
 export const US = 20;
@@ -235,6 +429,8 @@ function wings(g: Ctx, f: number): void {
 export const HEAD: Record<string, [number, number, number]> = {
   hair: [9, 2, 0], mucus: [9, 4, 0], cilia: [9, 2, 0], cough: [8, 4, 0], macro: [9, 4, 0], mask: [9, 4, 0], neutro: [9, 4, 0],
   anti: [9, 7, 0], vax: [9, 4, 0], abx: [9, 6, -1], avx: [9, 4, -1], ics: [8, 1, 0], esc: [9, 3, 0], memory: [9, 7, 0], guard: [9, 3, -1],
+  saliva: [9, 2, 1], peri: [9, 6, 0], gmucus: [9, 5, 0], gacid: [9, 1, 0], iga: [9, 9, 0], habit: [8, 5, 0], les: [9, 4, 0], lympho: [9, 2, 0],
+  screen: [8, 1, 0], erad: [9, 6, -1], ppi: [9, 3, 0], endo: [9, 3, 0], antireflux: [9, 1, 0], mucwall: [9, 1, 0], hpguard: [9, 1, 0],
 };
 const SKIN_TOP = 8;
 
@@ -312,6 +508,11 @@ export const ACC_PAINT: Record<string, AccPaint> = {
     }
     px(g, x + 5, y - 6 + f, '#ffffff');
   },
+  chef: (g, x, y, f) => {
+    rect(g, x - 3, y - 2, 7, 2, '#ffffff'); rect(g, x - 3, y - 1, 7, 1, '#dfe8f0');
+    ellipse(g, x - 2, y - 4 - f, 2, 2, '#ffffff'); ellipse(g, x + 2, y - 4, 2, 2, '#ffffff'); ellipse(g, x, y - 5, 2, 2, '#ffffff');
+    px(g, x - 1, y - 6, '#f0f4f8');
+  },
 };
 
 /** Unit sprite. The tier decides the extras baked in: a coloured rim from hero up, wings for mythic. acc adds a skin accessory. */
@@ -373,9 +574,40 @@ export function enemyIcon(id: string, r: number): string { let u = urls.get('e' 
 
 function rr(g: Ctx, x: number, y: number, w: number, h: number, col: string): void { rect(g, x + 1, y, w - 2, h, col); rect(g, x, y + 1, w, h - 2, col); }
 
-/** Zone-specific tissue around the board. It tells the player which part of the airway this is. */
-function wallDecor(g: Ctx, z: number, L: Layout, hi: string, lo: string): void {
+/** Stage 2 tissue: folds of the gullet, the junction line and sphincter, gastric folds (rugae), the pyloric muscle rings. */
+function stomachDecor(g: Ctx, z: number, L: Layout, hi: string, lo: string): void {
   const vw = L.vw, vh = L.vh;
+  if (z === 0) {
+    // esophagus: long mucosal folds running down the tube
+    for (let x = 3; x < vw; x += 11) for (let y = 0; y < vh; y++) {
+      const w = Math.round(Math.sin(y * 0.06 + x) * 1.5);
+      rect(g, x + w, y, 3, 1, hi); px(g, x + w + 3, y, lo);
+    }
+  } else if (z === 1) {
+    // junction: pale gullet lining above a zig-zag line, the sphincter band, red stomach lining with gastric pits below
+    const zy = Math.round(vh * 0.32);
+    rect(g, 0, 0, vw, zy, shade(hi, 0.18));
+    for (let x = 0; x < vw; x++) rect(g, x, zy + Math.abs((x % 12) - 6) - 3, 1, 2, '#fff2ea');
+    rect(g, 0, zy + 8, vw, 7, lo); rect(g, 0, zy + 8, vw, 1, shade(hi, 0.3));
+    const n = Math.round((vw * vh) / 300);
+    for (let i = 0; i < n; i++) px(g, Math.floor(hash2(i, 4, 11) * vw), zy + 16 + Math.floor(hash2(i, 5, 11) * Math.max(1, vh - zy - 16)), lo);
+  } else if (z === 2) {
+    // stomach body: thick wavy folds (rugae)
+    for (let y0 = 6, k = 0; y0 < vh; y0 += 21, k++) for (let x = 0; x < vw; x++) {
+      const y = y0 + Math.round(Math.sin(x * 0.06 + k * 1.7) * 5);
+      rect(g, x, y, 1, 6, hi); px(g, x, y, shade(hi, 0.3)); rect(g, x, y + 6, 1, 2, lo);
+    }
+  } else {
+    // pylorus: rings of circular muscle, and the velvety lining of the duodenum starting at the bottom
+    for (let y = 8; y < vh; y += 16) { rect(g, 0, y, vw, 6, lo); rect(g, 0, y, vw, 1, shade(hi, 0.25)); }
+    for (let x = 0; x < vw; x += 3) { const h = 3 + Math.floor(hash2(x, 9, 13) * 4); rect(g, x, vh - h, 2, h, hi); px(g, x, vh - h, shade(hi, 0.35)); }
+  }
+}
+
+/** Zone-specific tissue around the board. It tells the player which part of the body this is. */
+function wallDecor(g: Ctx, stage: string, z: number, L: Layout, hi: string, lo: string): void {
+  const vw = L.vw, vh = L.vh;
+  if (stage === 'stomach') { stomachDecor(g, z, L, hi, lo); return; }
   if (z === 0) {
     // nasal conchae: shelves reaching in from alternating sides
     for (let y = 8, k = 0; y < vh; y += 27, k++) {
@@ -405,7 +637,7 @@ function wallDecor(g: Ctx, z: number, L: Layout, hi: string, lo: string): void {
   }
 }
 
-function board(g: Ctx, z: number, P: ZoneDef): void {
+function board(g: Ctx, stage: string, z: number, P: ZoneDef): void {
   const t = 9;
   g.fillStyle = 'rgba(30,14,30,0.3)';
   g.fillRect(PX0 - t + 2, PY0 - t + 3, PW + 2 * t, PH + 2 * t);
@@ -418,7 +650,7 @@ function board(g: Ctx, z: number, P: ZoneDef): void {
   rect(g, PX0 + t, PY0 + t, PW - 2 * t, PH - 2 * t, P.edge);
   rect(g, PX0 + t + 1, PY0 + t + 1, PW - 2 * t - 2, PH - 2 * t - 2, P.floor);
   rect(g, PX0 + t + 1, PY0 + t + 1, PW - 2 * t - 2, 2, shade(P.floor, 0.22));
-  if (z === 0) for (const y of [17, 23, 29]) { rect(g, PX0 - t + 1, y, 4, 1, '#5d3b22'); rect(g, PX0 + t - 5, y + 3, 4, 1, '#5d3b22'); }
+  if (stage === 'airway' && z === 0) for (const y of [17, 23, 29]) { rect(g, PX0 - t + 1, y, 4, 1, '#5d3b22'); rect(g, PX0 + t - 5, y + 3, 4, 1, '#5d3b22'); }
   for (let i = 0; i < COLS * ROWS; i++) {
     const p = cellCenter(i);
     g.fillStyle = 'rgba(255,255,255,0.2)'; g.fillRect(p.x - 11, p.y - 10, 22, 20); g.fillRect(p.x - 10, p.y - 11, 20, 22);
@@ -428,11 +660,11 @@ function board(g: Ctx, z: number, P: ZoneDef): void {
 }
 
 /** Full-window scene for a zone: tissue wall, zone decor and the board (ring, island, tiles) at the layout offset. */
-export function buildScene(z: number, L: Layout): HTMLCanvasElement {
-  const P = ZONES[z], { c, g } = makeCanvas(L.vw, L.vh);
+export function buildScene(stage: string, z: number, L: Layout): HTMLCanvasElement {
+  const P = stageOf(stage).zones[z], { c, g } = makeCanvas(L.vw, L.vh);
   const hi = shade(P.wall, 0.15), lo = shade(P.wall, -0.14);
   rect(g, 0, 0, L.vw, L.vh, P.wall);
-  wallDecor(g, z, L, hi, lo);
+  wallDecor(g, stage, z, L, hi, lo);
   for (let y = 0; y < L.vh; y += 2) for (let x = (y % 4) / 2; x < L.vw; x += 2) {
     const h = hash2(x, y, z + 3);
     if (h < 0.06) px(g, x, y, lo); else if (h > 0.96) px(g, x, y, hi);
@@ -440,7 +672,7 @@ export function buildScene(z: number, L: Layout): HTMLCanvasElement {
   g.fillStyle = 'rgba(32,20,44,0.24)';
   g.fillRect(0, 0, L.vw, L.vh);
   g.translate(L.ox, L.oy);
-  board(g, z, P);
+  board(g, stage, z, P);
   g.setTransform(1, 0, 0, 1, 0, 0);
   return c;
 }
@@ -451,6 +683,40 @@ export const MAP_LABELS: { t: string; x: number; y: number; a: CanvasTextAlign }
   { t: '코안', x: 72, y: 13, a: 'left' }, { t: '인두·후두', x: 72, y: 33, a: 'left' }, { t: '기관·기관지', x: 50, y: 57, a: 'right' }, { t: '폐포', x: 60, y: 78, a: 'center' },
 ];
 export const MAP_PATH: number[][] = [[1, 20], [12, 20], [30, 14], [56, 17], [60, 30], [60, 44], [60, 58], [44, 65], [27, 71]];
+
+/** Anatomy map of a stage: zone anchors, labels, the route the run intro draws, and when each label lights up along it. */
+export interface MapDef { anchor: number[][]; labels: { t: string; x: number; y: number; a: CanvasTextAlign }[]; path: number[][]; th: number[]; }
+const MAPS: Record<string, MapDef> = {
+  airway: { anchor: MAP_ANCHOR, labels: MAP_LABELS, path: MAP_PATH, th: [0.2, 0.48, 0.7, 0.96] },
+  // esophagus down the left, the sphincter at the junction, the J-shaped stomach, the pylorus and the start of the duodenum
+  stomach: {
+    anchor: [[30, 16], [42, 36], [70, 50], [104, 58]],
+    labels: [{ t: '식도', x: 37, y: 10, a: 'left' }, { t: '위 입구', x: 36, y: 44, a: 'right' }, { t: '위 몸통', x: 70, y: 53, a: 'center' }, { t: '유문', x: 104, y: 50, a: 'center' }],
+    path: [[30, 0], [30, 12], [30, 26], [34, 31], [42, 36], [54, 42], [68, 50], [84, 57], [96, 58], [104, 58], [111, 60], [111, 72], [100, 73]],
+    th: [0.1, 0.3, 0.51, 0.78],
+  },
+};
+export function mapOf(stage: string): MapDef { return MAPS[stage] || MAPS.airway; }
+
+function stomachPart(g: Ctx, part: number, lum: string, edge: string): void {
+  if (part === 0) {
+    rect(g, 25, 0, 10, 28, edge); rect(g, 26, 0, 8, 28, lum);
+    for (let y = 28; y < 37; y++) { const o = Math.round((y - 28) * 1.2); rect(g, 25 + o, y, 10, 1, edge); rect(g, 26 + o, y, 8, 1, lum); }
+    for (let y = 3; y < 26; y += 4) rect(g, 29, y, 1, 2, edge);
+  } else if (part === 1) {
+    ellipse(g, 52, 31, 12, 9, edge); ellipse(g, 52, 31, 11, 8, lum);
+    rect(g, 38, 33, 3, 6, edge);
+  } else if (part === 2) {
+    ellipse(g, 70, 50, 22, 15, edge); ellipse(g, 70, 50, 21, 14, lum);
+    for (let k = 0; k < 3; k++) for (let x = 56; x < 85; x++) px(g, x, 45 + k * 5 + Math.round(Math.sin(x * 0.45 + k) * 1.2), edge);
+  } else {
+    ellipse(g, 94, 58, 10, 7, edge);
+    rect(g, 106, 54, 8, 7, edge); rect(g, 108, 54, 7, 21, edge); rect(g, 96, 70, 19, 6, edge);
+    ellipse(g, 94, 58, 9, 6, lum);
+    rect(g, 106, 55, 7, 5, lum); rect(g, 109, 55, 5, 19, lum); rect(g, 97, 71, 17, 4, lum);
+    rect(g, 102, 53, 4, 10, edge);
+  }
+}
 
 function mapPart(g: Ctx, part: number, lum: string, edge: string): void {
   if (part === 0) {
@@ -474,15 +740,23 @@ function mapPart(g: Ctx, part: number, lum: string, edge: string): void {
   }
 }
 /** z 0..3 lights one zone, 4 lights all of them. */
-export function mapSprite(z: number): HTMLCanvasElement {
-  let c = cache.get('map' + z);
+export function mapSprite(z: number, stage = 'airway'): HTMLCanvasElement {
+  const key = 'map' + stage + z;
+  let c = cache.get(key);
+  if (!c && stage === 'stomach') {
+    const m = makeCanvas(MAP_W, MAP_H), g = m.g;
+    g.fillStyle = 'rgba(24,18,34,0.62)';
+    g.fillRect(1, 0, MAP_W - 2, MAP_H); g.fillRect(0, 1, 1, MAP_H - 2); g.fillRect(MAP_W - 1, 1, 1, MAP_H - 2);
+    for (const part of [2, 3, 0, 1]) { const lit = z === 4 || z === part; stomachPart(g, part, lit ? '#ffe9dc' : '#9c7d83', lit ? '#f1cf8b' : '#5e3f4a'); }
+    c = m.c; cache.set(key, c);
+  }
   if (!c) {
     const m = makeCanvas(MAP_W, MAP_H), g = m.g;
     g.fillStyle = 'rgba(24,18,34,0.62)';
     g.fillRect(1, 0, MAP_W - 2, MAP_H); g.fillRect(0, 1, 1, MAP_H - 2); g.fillRect(MAP_W - 1, 1, 1, MAP_H - 2);
     ellipse(g, 32, 67, 26, 12, '#4a2f3e'); ellipse(g, 90, 67, 26, 12, '#4a2f3e');
     for (const part of [3, 2, 0, 1]) { const lit = z === 4 || z === part; mapPart(g, part, lit ? '#ffe9dc' : '#9c7d83', lit ? '#f1cf8b' : '#5e3f4a'); }
-    c = m.c; cache.set('map' + z, c);
+    c = m.c; cache.set(key, c);
   }
   return c;
 }

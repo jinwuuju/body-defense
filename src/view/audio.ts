@@ -22,7 +22,7 @@ export function buzz(ms: number): void { try { if (!muted && navigator.vibrate) 
 
 export function sfx(name: string, n = 0): void {
   if (!ac || muted) return;
-  const now = performance.now(), gap = name === 'hit' ? 45 : name === 'kill' ? 30 : name === 'zap' || name === 'boom' ? 80 : name === 'land' ? 60 : 20;
+  const now = performance.now(), gap = name === 'hit' ? 45 : name === 'kill' ? 30 : name === 'zap' || name === 'boom' || name === 'erad' || name === 'ppi' || name === 'endo' ? 80 : name === 'land' ? 60 : 20;
   if (now - (last[name] || 0) < gap) return;
   last[name] = now;
   switch (name) {
@@ -33,6 +33,10 @@ export function sfx(name: string, n = 0): void {
     case 'land': tone(170 + n * 40, 0.09, 'sine', 0.09 + n * 0.02, 70); break;
     case 'zap': tone(1500, 0.07, 'sawtooth', 0.025, 260); break;
     case 'boom': tone(120, 0.22, 'sine', 0.13, 42); tone(90, 0.1, 'square', 0.025, 40); break;
+    // stage 2 legendary landings: eradication pops twice, the acid reducer thunks and clicks shut, the endoscope pings
+    case 'erad': tone(520, 0.08, 'square', 0.04, 880); tone(330, 0.16, 'triangle', 0.06, 660, 0.05); break;
+    case 'ppi': tone(140, 0.14, 'sine', 0.12, 70); tone(1400, 0.05, 'square', 0.03, 0, 0.06); break;
+    case 'endo': tone(1760, 0.09, 'sine', 0.05, 2400); tone(220, 0.12, 'sine', 0.08, 110); break;
     // gacha: n is the tier rolled for
     case 'gRoll': for (let i = 0; i < 7; i++) tone(480 + i * 85 + n * 60, 0.045, 'square', 0.03, 0, i * 0.07); break;
     case 'gWin': [523, 659, 784, 1047, 1319, 1568].slice(0, 2 + n).forEach((f, i) => tone(f, 0.14 + n * 0.03, 'triangle', 0.07, 0, i * 0.06)); if (n >= 3) tone(2093, 0.45, 'sine', 0.05, 0, (2 + n) * 0.06); break;
