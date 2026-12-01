@@ -79,7 +79,7 @@ export function sfx(name: string, n = 0): void {
     case 'ok': tone(660, 0.1, 'triangle', 0.07); tone(990, 0.18, 'triangle', 0.07, 0, 0.09); break;
     case 'bad': tone(200, 0.22, 'sawtooth', 0.06, 110); break;
     case 'block': tone(1200, 0.06, 'triangle', 0.04, 900); break;
-    case 'noeff': tone(150, 0.08, 'square', 0.03); break;
+    case 'miss': tone(1700, 0.05, 'sine', 0.012, 2400); break;
     case 'abx': tone(300, 0.3, 'sawtooth', 0.06, 900); break;
     case 'click': tone(700, 0.03, 'square', 0.03); break;
     case 'upgrade': tone(500, 0.08, 'square', 0.05, 1000); break;

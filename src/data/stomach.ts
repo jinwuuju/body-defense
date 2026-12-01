@@ -23,8 +23,8 @@ const UNITS: UnitDef[] = [
     fact: '우리나라 국가암검진은 만 40세 이상에게 2년마다 위암 검진(위내시경 등)을 권한다. 증상이 없을 때 일찍 찾으면 치료가 쉬워진다.', pitfall: '검진은 병을 막는 것이 아니라 일찍 찾는 것이다. 「검진만 받으면 위암 걱정 없다」고 쓰지 않는다.' }),
   unit({ id: 'erad', name: '제균 치료', plain: '헬리코박터를 없애는 약 조합', tier: 3, fam: 'med', dmg: 300, cd: 1.2, range: 80, def: 0, mult: { hp: 2.5 }, passive: '「제균」 스킬 사용 가능. 헬리코박터가 없을 때 쓰면 오남용이 쌓여 내성 헬리코박터가 나타난다.',
     fact: '두 가지 이상의 항생제와 위산 억제제를 함께 써서 헬리코박터를 없앤다. 감염을 확인한 뒤에 하고, 끝나면 다시 검사해 성공했는지 확인한다.', pitfall: '「제균하면 위암이 안 생긴다」고 쓰지 않는다. 위험을 줄일 뿐이다.' }),
-  unit({ id: 'ppi', name: '위산 억제제', plain: '위산이 만들어지는 것을 줄이는 약(PPI)', tier: 3, fam: 'med', dmg: 280, cd: 1.0, range: 80, def: 0, mult: { acid: 2.5, ulcer: 1.5 }, passive: '위궤양 보스에 지속 피해를 주고 재생을 막는다. 위산이 줄어야 궤양이 아문다.',
-    fact: '위벽 세포의 양성자 펌프를 막아 위산 분비를 크게 줄인다. 역류성 식도염과 궤양 치료에 쓰고, 헬리코박터 제균 치료에도 함께 들어간다.', pitfall: '위산 억제제만으로는 헬리코박터가 없어지지 않는다. 제균에는 항생제가 함께 필요하다.' }),
+  unit({ id: 'ppi', name: '위산 억제제', plain: '위산이 만들어지는 것을 줄이는 약(PPI)', tier: 3, fam: 'med', dmg: 280, cd: 1.0, range: 80, def: 0, mult: { acid: 2.5, ulcer: 1.5 }, passive: '위궤양 보스에 지속 피해를 주고 재생을 막는다. 위산이 줄어야 궤양이 아문다. 대신 있는 동안 위산 유닛이 식중독균을 덜 잡는다(피해 절반).',
+    fact: '위벽 세포의 양성자 펌프를 막아 위산 분비를 크게 줄인다. 역류성 식도염과 궤양 치료에 쓰고, 헬리코박터 제균 치료에도 함께 들어간다. 위산이 줄면 음식과 함께 들어온 세균을 죽이는 힘도 약해진다.', pitfall: '위산 억제제만으로는 헬리코박터가 없어지지 않는다. 제균에는 항생제가 함께 필요하다.' }),
   unit({ id: 'endo', name: '내시경', plain: '위 속을 직접 보고 치료하는 관', tier: 3, fam: 'med', dmg: 300, cd: 1.0, range: 85, mark: true, def: 0, mult: { ulcer: 2.5, food: 1.5 },
     fact: '입으로 넣은 가는 관 끝의 카메라로 위 속을 직접 본다. 조직을 떼어 헬리코박터와 암을 확인하고, 피 나는 궤양을 멈추거나 걸린 음식을 꺼내기도 한다.', pitfall: '내시경으로 「보는 검사」와 「치료하는 시술」을 구분해 쓴다.' }),
   unit({ id: 'antireflux', name: '역류 방어선', plain: '식도를 위산에서 지키는 세 장치', tier: 4, fam: 'struct', dmg: 45, cd: 0.5, range: 90, all: true, knock: 3, slow: 0.3, mult: { acid: 2, food: 1.5, nsaid: 0.5, hp: 0.3, hpres: 0.3, ulcer: 0.7 },
@@ -46,9 +46,9 @@ const ENEMIES: EnemyDef[] = [
   enemy('feast', 'food', '야식 폭식', 900, 11, 40, 9, '밤늦게 몰아 먹은 많은 음식', '늦은 밤 많이 먹고 바로 누우면 위가 늘어나 위산이 식도로 역류하기 쉽다.', '야식 한 번을 질병의 원인으로 단정하지 않는다. 반복되는 습관이 위험을 키운다.', 1, { link: 'reflux' }),
   enemy('bossReflux', 'acid', '역류성 식도염', 20500, 9, 150, 12, '위산이 식도를 태운다', '위산이 자꾸 식도로 올라와 식도 벽에 염증이 생긴 병이다. 가슴 쓰림과 신물이 대표 증상이고, 위산 억제제와 생활 습관 교정으로 다스린다.', '가슴 통증을 모두 역류 탓으로 쓰지 않는다. 심장 질환과 구분해야 할 때가 있다.', 2,
     { skill: { every: 5, text: '역류', spawn: [['acid', 4], ['acid', -6]], cap: 0 } }),
-  enemy('bossHp', 'hp', '헬리코박터 위염', 68000, 7, 200, 13, '수십 년 이어지는 만성 감염', '헬리코박터가 위 점막에 자리 잡아 만성 염증을 일으킨 상태다. 면역만으로는 없어지지 않고, 제균 치료로 없앨 수 있다.', '위염의 원인은 여럿이다. 헬리코박터 위염과 다른 위염을 구분해 쓴다.', 2,
+  enemy('bossHp', 'hp', '헬리코박터 위염', 64000, 7, 200, 13, '수십 년 이어지는 만성 감염', '헬리코박터가 위 점막에 자리 잡아 만성 염증을 일으킨 상태다. 면역만으로는 없어지지 않고, 제균 치료로 없앨 수 있다.', '위염의 원인은 여럿이다. 헬리코박터 위염과 다른 위염을 구분해 쓴다.', 2,
     { skill: { every: 7, text: '증식', spawn: [['hp', 4], ['hp', -6]], cap: 0 }, ctrl: 'erad' }),
-  enemy('bossUlcer', 'ulcer', '위궤양 출혈', 230000, 7, 300, 13, '깊게 팬 상처에서 피가 난다', '위 점막이 깊게 팬 궤양에서 피가 나는 합병증이다. 헬리코박터와 소염진통제가 두 큰 원인이며, 내시경으로 피를 멈추고 위산 억제제로 아물게 한다. 원인을 없애야 재발이 준다.', '궤양의 주된 원인을 「스트레스와 매운 음식」으로 쓰면 틀린다.', 2,
+  enemy('bossUlcer', 'ulcer', '위궤양 출혈', 210000, 7, 300, 13, '깊게 팬 상처에서 피가 난다', '위 점막이 깊게 팬 궤양에서 피가 나는 합병증이다. 헬리코박터와 소염진통제가 두 큰 원인이며, 내시경으로 피를 멈추고 위산 억제제로 아물게 한다. 원인을 없애야 재발이 준다.', '궤양의 주된 원인을 「스트레스와 매운 음식」으로 쓰면 틀린다.', 2,
     { skill: { every: 6, text: '출혈', spawn: [['acid', 4], ['acid', -6]], cap: 2 }, ctrl: 'ppi', triggers: ['hp', 'hpres', 'nsaid'], trigText: '원인이 남아 있어 피해 절반' }),
 ];
 
@@ -95,6 +95,7 @@ const LINKS: LinkDef[] = [
   { id: 'hp-ulcer', text: '헬리코박터 → 만성 위염 → 위·십이지장 궤양' },
   { id: 'hp-cancer', text: '헬리코박터 오랜 감염 → 위암 위험 증가' },
   { id: 'erad-resist', text: '불필요한 제균 → 내성 헬리코박터' },
+  { id: 'ppi-germ', text: '위산 억제제 → 위산 감소 → 세균 방어 약화' },
 ];
 
 const QUIPS: Record<string, string> = {
@@ -107,17 +108,20 @@ export const STOMACH: StageData = {
   id: 'stomach', units: UNITS, enemies: ENEMIES, waves: WAVES, zones: ZONES, recipes: RECIPES, links: LINKS, quips: QUIPS,
   kinds: ['food', 'salt', 'acid', 'germ', 'nsaid', 'hp', 'hpres', 'ulcer'],
   block: { unit: 'habit', per: 0.08, max: 0.4, only: ['acid'], skip: [] },
-  buffs: [{ unit: 'screen', rank: true, mul: 1.3 }],
+  buffs: [{ unit: 'screen', rank: true, mul: 1.3 }, { unit: 'ppi', by: ['gacid'], kind: 'germ', mul: 0.5 }],
   capUnit: '',
   comp: { boss: 'bossHp', limit: 35, from: 16, id: 'hp', mul: 1.3, bad: '합병증 위험 ↑ 헬리코박터를 오래 두어 궤양 위험이 커졌다', good: '헬리코박터를 빨리 잡아 궤양 위험을 낮췄다' },
-  skill: { unit: 'erad', name: '제균', kinds: ['hp'], resist: 'hpres', target: '헬리코박터', miss: '헬리코박터가 없는데 제균 치료를 했다. 감염을 확인한 뒤에 쓴다', banner: '내성 헬리코박터 등장', bannerSub: '필요 없이 쓴 항생제가 내성균을 키웠다', tip: '헬리코박터가 있을 때 누르자. 없을 때 쓰면 오남용이 쌓여 내성균이 나온다' },
+  skill: { unit: 'erad', name: '제균', kinds: ['hp'], resist: 'hpres', target: '헬리코박터', miss: '헬리코박터가 없는데 제균 치료를 했다. 감염을 확인한 뒤에 쓴다', banner: '내성 헬리코박터 등장', bannerSub: '필요 없이 쓴 항생제가 내성균을 키웠다', tip: '헬리코박터가 있을 때 누르자. 없을 때 쓰면 오남용이 쌓여 내성균이 나온다',
+    wrong: { kinds: ['acid'], text: '속쓰림(역류 위산)만으로 제균하지 않는다. 헬리코박터 감염 확인이 먼저다' } },
   tips: [
     { key: 'reflux', enemy: 'acid', html: '<b>역류 위산</b>에는 위산 유닛이 <b>무효</b>. 침·연동 운동·조임근이 씻어 내린다' },
     { key: 'nsaid', enemy: 'nsaid', html: '<b>소염진통제</b>가 있는 동안 점액 유닛의 공격이 느려진다' },
     { key: 'hpAcid', enemy: 'hp', html: '<b>헬리코박터</b>는 위산을 중화해 버틴다. 면역은 약하고 <b>제균 치료</b>가 듣는다' },
+    { key: 'ppiGerm', enemy: '', unit: 'ppi', html: '<b>위산 억제제</b>가 있으면 <b>위산</b>이 식중독균을 덜 잡는다. 위산도 몸의 방어다' },
   ],
   zoneFoe: ['', 'salty', 'nsaid', 'hp'],
   waveLinks: [[16, 'hp-ulcer'], [20, 'hp-cancer']],
+  unitLinks: [['ppi', 'ppi-germ']],
   kindHelp: { ulcer: ['원인 제거(헬리코박터·소염진통제가 남으면 피해 절반)'] },
   intro: { title: '2단계 · 식도에서 유문까지', sub: '삼켜진 기자가 식도를 타고 위로 내려간다', cast: ['chunk', 'acid', 'peri'], lines: [QUIPS.chunk, '증상 한도까지 쌓아 주지!', '소환해서 우리를 불러 줘!'] },
   followers: ['peri', 'lympho'],

@@ -12,9 +12,11 @@ export interface UnitDef {
   /** attack speed halves while an enemy of this kind is on the field (smoke dulls cilia, painkillers thin the mucus) */
   weak: Kind | '';
   passive: string; fact: string; pitfall: string;
+  /** seconds on the board to reach full strength for a unit that works by steady use (an inhaled controller): its boss damage runs 0.5x → 1x, selling starts over. 0 = none */
+  steady: number;
 }
 
-const BASE = { dmg: 0, cd: 1, range: 60, aoe: 0, all: false, def: 1, mult: {}, slow: 0, knock: 0, mark: false, execute: 0, weak: '' as Kind | '', passive: '' };
+const BASE = { dmg: 0, cd: 1, range: 60, aoe: 0, all: false, def: 1, mult: {}, slow: 0, knock: 0, mark: false, execute: 0, weak: '' as Kind | '', passive: '', steady: 0 };
 type Need = 'id' | 'name' | 'plain' | 'tier' | 'fam' | 'fact' | 'pitfall';
 export function unit(d: Partial<UnitDef> & Pick<UnitDef, Need>): UnitDef { return { ...BASE, ...d } as UnitDef; }
 
@@ -49,13 +51,16 @@ export interface LinkDef { id: string; text: string; }
 /** Prevention at the entrance: each `unit` on the board stops `per` of the matching enemies, up to `max`. Bosses and elites always get in. */
 export interface BlockRule { unit: string; per: number; max: number; only: Kind[]; skip: Kind[]; }
 /** Passive damage buff while `unit` is on the board: by attacker family, by target kind, or against bosses and elites (rank). */
-export interface BuffRule { unit: string; fam?: Fam; kind?: Kind; rank?: boolean; mul: number; }
+// by: only these attacker units (a mul below 1 weakens them: an acid reducer dulls stomach acid against germs).
+// delay: seconds `unit` must sit on the board before the buff starts (a vaccine needs time to build immunity); ready: the pop line when it does.
+export interface BuffRule { unit: string; fam?: Fam; kind?: Kind; rank?: boolean; by?: string[]; delay?: number; ready?: string; mul: number; }
 /** Complication: if `boss` lives longer than `limit` seconds, enemy `id` comes `mul` times as often from wave `from`. */
 export interface CompRule { boss: string; limit: number; from: number; id: string; mul: number; bad: string; good: string; }
 /** Manual skill of a legendary unit: it hits every enemy of `kinds`. Used with none on the field it is misuse; 3 misuses bring two `resist`. */
-export interface SkillRule { unit: string; name: string; kinds: Kind[]; resist: string; target: string; miss: string; banner: string; bannerSub: string; tip: string; }
+export interface SkillRule { unit: string; name: string; kinds: Kind[]; resist: string; target: string; miss: string; banner: string; bannerSub: string; tip: string;
+  /** misuse line used instead of `miss` when enemies of these kinds are on the field (a cold is a virus, heartburn is not an infection) */ wrong?: { kinds: Kind[]; text: string }; }
 /** One-time bubble shown next to the first `enemy` of its kind on the field. */
-export interface StageTip { key: string; enemy: string; html: string; }
+export interface StageTip { key: string; enemy: string; html: string; /** show next to the first cell of this unit instead (enemy '') */ unit?: string; }
 
 /** Everything one stage (organ) needs. Ids of units, enemies and links are unique across stages. */
 export interface StageData {
@@ -68,6 +73,7 @@ export interface StageData {
   comp: CompRule | null; skill: SkillRule | null; tips: StageTip[];
   /** zone intro speaker per zone (index 0 unused: the run intro covers it) */ zoneFoe: string[];
   /** relations unlocked by reaching a wave */ waveLinks: [number, string][];
+  /** relations unlocked the first time a unit is on the board */ unitLinks?: [string, string][];
   /** helpers listed on enemy cards besides the units that hit hard */ kindHelp: Partial<Record<Kind, string[]>>;
   /** run intro cut-in: two enemies and a unit say one line each */ intro: { title: string; sub: string; cast: [string, string, string]; lines: [string, string, string] };
   /** units that walk behind the reporter on the home screen when none wears a skin */ followers: string[];

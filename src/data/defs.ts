@@ -15,7 +15,9 @@ export const KIND_NAME: Record<Kind, string> = {
 // the careful bot only differs by faster hands, so it lands near the human-like one (docs/GUIDE.md §7, §14).
 // waveCoin/waveGold: what an even-wave clear pays while the desk call is off (the coin and gold a right answer used to pay);
 // supply: 1 = the boss's key unit arrives as support while the briefing is off.
-export const TUNE = { hp: 1.3, grow: 1.26, cnt: 1.7, boss: 1.0, gold: 1, sumStep: 2, sumMax: 60, odds: 1, waveCoin: 1, waveGold: 25, supply: 1 };
+// late: waves up to this one keep the numbers above; after it lateGrow (extra hp growth per wave), lateCnt (enemy count) and lateBoss (boss hp) make the second half harder.
+// offHit/offDmg: every unit attacks everything; against an enemy it does not work on (mult 0) a shot lands offHit of the time (bosses half that) and deals offDmg (docs/GUIDE.md §15).
+export const TUNE = { hp: 1.3, grow: 1.26, cnt: 1.7, boss: 1.0, gold: 1, sumStep: 2, sumMax: 60, odds: 1, waveCoin: 1, waveGold: 25, supply: 1, late: 10, lateGrow: 1.04, lateCnt: 1.1, lateBoss: 1.15, offHit: 0.25, offDmg: 0.25 };
 /** Learning layers that stop the game: the desk-call quiz after even waves, the boss briefing quiz, the deadline steps after a run.
  *  Temporarily off (2026-12-01 play feedback: quizzes break the flow of the game). Set true to bring one back; its rewards return with it. */
 export const FLOW = { desk: false, brief: false, deadline: false };
@@ -46,13 +48,13 @@ export const UNITS: UnitDef[] = [
     fact: '감염이 생기면 가장 먼저 몰려와 세균을 잡는다. 싸우고 죽은 호중구가 쌓인 것이 고름이다.', pitfall: '내성균은 약이 안 듣는 것이지 면역세포를 피하는 것이 아니다.' }),
   unit({ id: 'anti', name: '항체', plain: '특정 병원체에만 들어맞는 표식', tier: 2, fam: 'immune', dmg: 110, cd: 0.9, range: 72, mark: true, def: 0, mult: { cold: 1.3, flu: 1.3, bact: 1.3, resist: 1.3, wrong: 1 },
     fact: 'B세포가 만드는 Y자 단백질. 특정 병원체에만 들어맞아 표식을 남기고, 다른 면역세포가 그 표식을 보고 공격한다.', pitfall: '「항체가 있다」와 「안 걸린다」는 같은 말이 아니다.' }),
-  unit({ id: 'vax', name: '독감 백신', plain: '독감 바이러스를 미리 보여 주는 훈련', tier: 2, fam: 'prevent', passive: '면역 계열이 독감 바이러스에 주는 피해 +60%. 감기 바이러스에는 효과가 없다.',
-    fact: '독감 바이러스를 미리 보여 줘 면역을 훈련시킨다. 감기에는 효과가 없고, 유행하는 바이러스가 바뀌어 해마다 맞는다.', pitfall: '「맞아도 걸린다」와 「소용없다」는 다르다. 걸릴 위험과 중증 위험을 줄인다.' }),
+  unit({ id: 'vax', name: '독감 백신', plain: '독감 바이러스를 미리 보여 주는 훈련', tier: 2, fam: 'prevent', passive: '놓고 12초 뒤부터 면역 계열이 독감 바이러스에 주는 피해 +60%(항체가 생길 시간이 필요하다). 감기 바이러스에는 효과가 없다.',
+    fact: '독감 바이러스를 미리 보여 줘 면역을 훈련시킨다. 맞고 2주쯤 지나야 효과가 나므로 유행 전에 맞는다. 감기에는 효과가 없고, 유행하는 바이러스가 바뀌어 해마다 맞는다.', pitfall: '「맞아도 걸린다」와 「소용없다」는 다르다. 걸릴 위험과 중증 위험을 줄인다.' }),
   unit({ id: 'abx', name: '항생제', plain: '세균만 잡는 약', tier: 3, fam: 'med', dmg: 300, cd: 1.2, range: 80, def: 0, mult: { bact: 2.5 }, passive: '「투여」 스킬 사용 가능. 세균이 없을 때 쓰면 오남용이 쌓여 내성균이 나타난다.',
     fact: '세균을 죽이거나 못 자라게 한다. 바이러스가 원인인 감기와 독감에는 듣지 않는다. 필요 없을 때 쓰면 내성균이 늘어난다.', pitfall: '소염제, 해열제와 섞어 쓰지 않는다. 항생제는 세균에만 작용한다.' }),
   unit({ id: 'avx', name: '항바이러스제', plain: '독감 바이러스가 불어나는 것을 막는 약', tier: 3, fam: 'med', dmg: 320, cd: 1.0, range: 80, def: 0, mult: { flu: 2.5 },
     fact: '독감 바이러스가 몸속에서 불어나는 것을 막는다. 증상 초기에 쓸수록 효과가 크다. 감기 바이러스에 쓰는 약이 아니다.', pitfall: '항바이러스제는 바이러스마다 다르다. 「바이러스 약」으로 뭉뚱그리지 않는다.' }),
-  unit({ id: 'ics', name: '흡입 조절제', plain: '기도 염증을 가라앉히는 흡입약', tier: 3, fam: 'med', passive: '증상 한도 +5(최대 3개). 천식 염증에 지속 피해를 주고 재생을 막는다.',
+  unit({ id: 'ics', name: '흡입 조절제', plain: '기도 염증을 가라앉히는 흡입약', tier: 3, fam: 'med', steady: 30, passive: '증상 한도 +5(최대 3개). 천식 염증에 지속 피해를 주고 재생을 막는다. 꾸준히 둬야 제 힘이 난다(놓을 때 절반 → 30초 뒤 100%). 팔면 처음부터.',
     fact: '기도의 염증을 가라앉히는 흡입 스테로이드. 증상이 없을 때도 꾸준히 써서 발작을 줄이는 조절제다. 숨찰 때 잠깐 쓰는 완화제와 다르다.', pitfall: '「스테로이드」라는 말만으로 위험을 강조하지 않는다. 흡입약은 먹는 약과 다르다.' }),
   unit({ id: 'esc', name: '점액섬모 에스컬레이터', plain: '기도의 자체 청소 장치', tier: 4, fam: 'struct', dmg: 45, cd: 0.5, range: 90, all: true, knock: 3, slow: 0.3, weak: 'smoke', mult: { smoke: 0.5, asthma: 0.7 },
     fact: '점액이 붙잡고, 섬모가 목 쪽으로 올리고, 기침이 밖으로 내보낸다. 기도는 이렇게 스스로 청소한다.', pitfall: '흡연과 건조한 공기는 이 청소를 느리게 한다.' }),
@@ -133,6 +135,8 @@ export const LINKS: LinkDef[] = [
   { id: 'trigger', text: '꽃가루·연기(유발 요인) → 천식 발작' },
   { id: 'flu-pneu', text: '독감 → 기도 방어 약화 → 2차 세균성 폐렴' },
   { id: 'abx-resist', text: '항생제 오남용 → 내성균 증가' },
+  { id: 'vax-wait', text: '백신 접종 → 약 2주 뒤 면역 → 유행 전에 맞는다' },
+  { id: 'ics-steady', text: '천식 조절제 → 증상이 없어도 꾸준히 → 발작이 준다' },
 ];
 
 // One-liners enemies say the first time they appear (and in intros). Each carries one fact.
@@ -148,13 +152,18 @@ const AIRWAY: StageData = {
   id: 'airway', units: UNITS, enemies: ENEMIES, waves: WAVES, zones: ZONES, recipes: RECIPES, links: LINKS, quips: AIRWAY_QUIPS,
   kinds: ['dust', 'pm', 'pollen', 'smoke', 'cold', 'flu', 'bact', 'resist', 'asthma'],
   block: { unit: 'mask', per: 0.07, max: 0.35, only: [], skip: ['smoke'] },
-  buffs: [{ unit: 'vax', fam: 'immune', kind: 'flu', mul: 1.6 }],
+  buffs: [{ unit: 'vax', fam: 'immune', kind: 'flu', mul: 1.6, delay: 12, ready: '면역 완성!' }],
   capUnit: 'ics',
   comp: { boss: 'bossFlu', limit: 35, from: 16, id: 'bact', mul: 1.3, bad: '합병증 위험 ↑ 독감을 오래 끌어 세균이 늘었다', good: '독감을 빨리 잡아 2차 세균 감염 위험을 낮췄다' },
-  skill: { unit: 'abx', name: '투여', kinds: ['bact'], resist: 'resist', target: '세균', miss: '세균이 없는데 항생제를 썼다. 바이러스에는 듣지 않는다', banner: '내성균 등장', bannerSub: '필요 없이 쓴 항생제가 내성균을 키웠다', tip: '세균이 있을 때 누르자. 세균 없이 쓰면 오남용이 쌓여 내성균이 나온다' },
-  tips: [],
+  skill: { unit: 'abx', name: '투여', kinds: ['bact'], resist: 'resist', target: '세균', miss: '세균이 없는데 항생제를 썼다. 바이러스에는 듣지 않는다', banner: '내성균 등장', bannerSub: '필요 없이 쓴 항생제가 내성균을 키웠다', tip: '세균이 있을 때 누르자. 세균 없이 쓰면 오남용이 쌓여 내성균이 나온다',
+    wrong: { kinds: ['cold', 'flu'], text: '감기·독감은 바이러스다. 항생제는 바이러스에 듣지 않는다' } },
+  tips: [
+    { key: 'vaxWait', enemy: '', unit: 'vax', html: '<b>독감 백신</b>은 놓고 <b>12초 뒤</b>부터 듣는다. 항체가 생길 시간이 필요하다. 유행 전에 미리!' },
+    { key: 'icsSteady', enemy: '', unit: 'ics', html: '<b>흡입 조절제</b>는 <b>꾸준히 둬야</b> 제 힘이 난다(아래 막대가 차면 100%). 증상이 없다고 팔면 처음부터' },
+  ],
   zoneFoe: ['', 'cold', 'pollen', 'bact'],
   waveLinks: [[15, 'trigger'], [16, 'flu-pneu']],
+  unitLinks: [['vax', 'vax-wait'], ['ics', 'ics-steady']],
   kindHelp: { asthma: ['흡입 조절제'], flu: ['독감 백신(면역 강화)'] },
   intro: { title: '1단계 · 코에서 폐포까지', sub: '작아진 기자가 들숨에 휩쓸려 들어간다', cast: ['dust', 'cold', 'cilia'], lines: [AIRWAY_QUIPS.dust, '증상 한도까지 쌓아 주지!', '소환해서 우리를 불러 줘!'] },
   followers: ['cilia', 'macro'],

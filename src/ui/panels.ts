@@ -17,7 +17,7 @@ function multOf(u: UnitDef, k: Kind): number { const m = u.mult[k]; return m ===
 export function unitInfo(u: UnitDef, n: number): string {
   const strong: string[] = [], none: string[] = [];
   if (u.dmg > 0) for (const k of stageOf(UNIT_STAGE[u.id]).kinds) { const m = multOf(u, k); if (m >= 1.3) strong.push(KIND_NAME[k]); else if (m <= 0) none.push(KIND_NAME[k]); }
-  const chips = (strong.length ? `<span class='chip good'>강함 · ${strong.join(', ')}</span>` : '') + (none.length ? `<span class='chip none'>무효 · ${none.join(', ')}</span>` : '');
+  const chips = (strong.length ? `<span class='chip good'>강함 · ${strong.join(', ')}</span>` : '') + (none.length ? `<span class='chip none'>안 듣는다(대부분 회피) · ${none.join(', ')}</span>` : '');
   return `<div class='ihead'><img class='pix' src='${unitIcon(u.id)}' alt=''><div><b><span class='tier t${u.tier}'>${TIER_NAME[u.tier]}</span> ${u.name}${n > 1 ? ' ×' + n : ''}</b><small>${FAM_NAME[u.fam]} · ${u.plain}</small></div></div>
     <p class='fact'>${u.fact}</p>${u.passive ? `<p class='passive'>효과 · ${u.passive}</p>` : ''}${chips ? `<div class='chips'>${chips}</div>` : ''}<p class='pit'>기사 주의 · ${u.pitfall}</p>`;
 }
@@ -26,7 +26,7 @@ export function enemyInfo(id: string, stage = ''): string {
   const e = ENEMY[id], st = stageOf(stage || ENEMY_STAGE[id]), good: string[] = [], bad: string[] = [];
   for (const u of st.units) { if (u.dmg <= 0) continue; const m = multOf(u, e.kind); if (m >= 1.3) good.push(u.name); else if (m <= 0) bad.push(u.name); }
   good.push(...(st.kindHelp[e.kind] || []));
-  const chips = (good.length ? `<span class='chip good'>잘 듣는다 · ${good.join(', ')}</span>` : '') + (bad.length ? `<span class='chip none'>안 듣는다 · ${bad.join(', ')}</span>` : '');
+  const chips = (good.length ? `<span class='chip good'>잘 듣는다 · ${good.join(', ')}</span>` : '') + (bad.length ? `<span class='chip none'>안 듣는다(대부분 회피) · ${bad.join(', ')}</span>` : '');
   return `<div class='ihead'><img class='pix' src='${enemyIcon(id, e.r)}' alt=''><div><b><span class='tier foe'>${e.boss ? '보스' : e.elite ? '정예' : '적'}</span> ${e.name}</b><small>${e.plain}</small></div></div>
     <p class='fact'>${e.fact}</p>${chips ? `<div class='chips'>${chips}</div>` : ''}${e.pitfall ? `<p class='pit'>기사 주의 · ${e.pitfall}</p>` : ''}`;
 }
@@ -35,7 +35,7 @@ export function showOpening(done: () => void): void {
   const lines = ['제보를 받고 달려간 연구실. 실험 장치가 번쩍였다.', '눈을 떠 보니 몸이 먼지만큼 작아져 있다.', '누군가의 들숨에 휩쓸려 콧구멍 속으로! 살아서 나가려면 이 몸의 방어를 도와야 한다. 온 김에 취재도 하자.'];
   let i = 0;
   const m = openModal(`<div class='tag'>프롤로그</div><p class='story'></p>
-    <ul class='how'><li><b>소환</b> 골드로 무작위 유닛을 뽑는다</li><li><b>합성</b> 같은 유닛 3개가 모이면 윗등급으로</li><li><b>상성</b> 유닛과 적을 누르면 무엇이 듣고 안 듣는지 나온다</li><li><b>증상 한도</b> 적이 한도까지 쌓이면 실패</li></ul>
+    <ul class='how'><li><b>소환</b> 골드로 무작위 유닛을 뽑는다</li><li><b>합성</b> 같은 유닛 3개가 모이면 윗등급으로</li><li><b>상성</b> 모든 유닛이 공격하지만 안 듣는 상대에겐 자주 빗나간다(회피). 유닛과 적을 누르면 나온다</li><li><b>증상 한도</b> 적이 한도까지 쌓이면 실패</li></ul>
     <button class='go primary'>다음</button>`, 'opening');
   const show = (): void => { $('.story', m).textContent = lines[i]; $('.go', m).textContent = i === lines.length - 1 ? '콧구멍으로!' : '다음'; };
   show();

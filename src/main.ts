@@ -148,7 +148,7 @@ function refreshSel(): void {
 }
 
 // One-time explanations: a small bubble next to the thing it explains, once per save, never pausing the game.
-let tipTimer = 0, tipOn = '';
+let tipTimer = 0, tipOn = '', missAt: { x: number; y: number } | null = null;
 function hideTip(): void { $('#tip').className = ''; tipOn = ''; window.clearTimeout(tipTimer); }
 function tip(key: string, html: string, at: HTMLElement | { x: number; y: number }, side: 'right' | 'up'): boolean {
   if (tipOn || save.tips.includes(key) || modalOpen() || view.intro) return false;
@@ -179,9 +179,16 @@ function tips(s: Sim): void {
   if (s.coins > 0 && s.wave >= 2 && tip('gacha', '<b>뽑기</b> · 취재 코인으로 희귀·영웅·전설을 확률로 뽑는다', $('#b-gam'), 'up')) return;
   const k = s.st.skill;
   if (k && count(s, k.unit) > 0 && tip('skill.' + k.unit, `<b>${k.name}</b> · ${k.tip}`, $('#abx'), 'up')) return;
-  // stage rules: one bubble next to the first enemy that shows each rule
+  // the first dodge on an enemy the unit does not work on explains 「회피」 once
+  if (missAt) { const m = missAt; missAt = null; if (tip('miss', '<b>회피</b> · 모든 유닛이 공격하지만 안 듣는 상대에겐 <b>자주 빗나간다</b>. 유닛을 누르면 강한 상대와 안 듣는 상대가 나온다', { x: (L.ox + m.x) * L.u, y: (L.oy + m.y - 10) * L.u }, 'up')) return; }
+  // stage rules: one bubble next to the first enemy (or unit cell) that shows each rule
   for (const st of s.st.tips) {
     if (save.tips.includes(st.key)) continue;
+    if (st.unit) {
+      const ci = s.cells.findIndex(c => !!c && c.id === st.unit);
+      if (ci >= 0) { const p = cellCenter(ci); if (tip(st.key, st.html, { x: (L.ox + p.x) * L.u, y: (L.oy + p.y - 12) * L.u }, 'up')) return; }
+      continue;
+    }
     const e = s.enemies.find(x => x.def.id === st.enemy && x.age > 0.4);
     if (e && tip(st.key, st.html, { x: (L.ox + e.x) * L.u, y: (L.oy + e.y - e.def.r - 4) * L.u }, 'up')) return;
   }
@@ -373,11 +380,14 @@ function onEvent(ev: Ev): void {
       if (addOnce(save.seenUnits, ev.id)) { store(save); ticker(`<b>새 유닛</b>${UNIT[ev.id].name} · ${UNIT[ev.id].plain}`); }
       else if (ev.gift) ticker(`<b>획득</b>${UNIT[ev.id].name}`);
       if (ev.supply) banner('지원 도착', UNIT[ev.id].name + ' · 이번 보스에 잘 듣는다', 'legend');
+      if (sim && sim.st.unitLinks) for (const [u, id] of sim.st.unitLinks) if (u === ev.id && addOnce(save.links, id)) store(save);
       if (ev.t === 'mythic') { const r = mythRecipes.find(x => x.id === ev.id); if (r && addOnce(save.recipes, r.id)) { store(save); ticker(`<b>관계 발견</b>${r.link}`); } }
       mythDirty = true;
       refreshSel();
       break;
     case 'sell': case 'move': mythDirty = true; refreshSel(); break;
+    case 'ready': ticker(`<b>${UNIT[ev.id].name}</b>${ev.text}`); break;
+    case 'miss': if (ev.off && !missAt && !save.tips.includes('miss')) missAt = { x: ev.x, y: ev.y }; break;
     case 'wave':
       if (!ev.boss && (ev.n - 1) % 5 !== 0) banner('WAVE ' + ev.n);
       if (sim) for (const [n, id] of sim.st.waveLinks) if (ev.n >= n && addOnce(save.links, id)) store(save);
@@ -395,7 +405,7 @@ function onEvent(ev: Ev): void {
       const k = sim && sim.st.skill;
       if (!k) break;
       if (ev.ok) ticker(`<b>${k.name}</b>${k.target} ${ev.n}마리에 적중`);
-      else ticker(`<b>오남용 ${ev.misuse}/3</b>${k.miss}`, 'bad');
+      else ticker(`<b>오남용 ${ev.misuse}/3</b>${ev.wrong && k.wrong ? k.wrong.text : k.miss}`, 'bad');
       break;
     }
     case 'over': overAt = performance.now(); clearSel(); closeGacha(); hideTip(); mythDirty = true; break;

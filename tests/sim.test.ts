@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { ALL_LINKS, ENEMIES, ENEMY, ENEMY_STAGE, GACHA, KIND_NAME, POOL, STAGE_DATA, UNIT, UNITS, UNIT_STAGE, poolOf } from '../src/data/defs';
 import { BRIEFS, CARDS, FACTS, HEADSETS } from '../src/data/desk';
+import { TUNE } from '../src/data/defs';
+import { hitChance, hpScale, sell, steadyOf } from '../src/core/sim';
 import { LOOP, PX0, PY0, capOf, cellAt, cellCenter, count, craft, gamble, merge, mul, newSim, odds, pathPos, place, resolveDesk, spawn, startWave, summon, tick, useAbx } from '../src/core/sim';
 import { TIER_LOOK } from '../src/view/tiers';
 import { HEAD, painted } from '../src/view/sprites';
@@ -39,7 +41,9 @@ describe('data', () => {
       for (const b of st.buffs) expect(UNIT_STAGE[b.unit]).toBe(st.id);
       if (st.comp) { expect(ENEMY[st.comp.boss].boss).toBe(true); expect(ENEMY_STAGE[st.comp.id]).toBe(st.id); expect(st.waves.slice(0, st.comp.from - 1).some(w => w.boss === st.comp!.boss)).toBe(true); }
       for (const id of st.zoneFoe.slice(1)) expect(ENEMY_STAGE[id], id).toBe(st.id);
-      for (const tp of st.tips) expect(ENEMY_STAGE[tp.enemy], tp.key).toBe(st.id);
+      for (const tp of st.tips) { if (tp.unit) expect(UNIT_STAGE[tp.unit], tp.key).toBe(st.id); else expect(ENEMY_STAGE[tp.enemy], tp.key).toBe(st.id); }
+      for (const [u, id] of st.unitLinks || []) { expect(UNIT_STAGE[u], u).toBe(st.id); expect(links.has(id), id).toBe(true); }
+      for (const b of st.buffs) for (const id of b.by || []) expect(UNIT_STAGE[id], id).toBe(st.id);
       expect(ENEMY[st.intro.cast[0]]).toBeTruthy(); expect(ENEMY[st.intro.cast[1]]).toBeTruthy(); expect(UNIT_STAGE[st.intro.cast[2]]).toBe(st.id);
       for (const id of st.followers) expect(UNIT_STAGE[id]).toBe(st.id);
       for (const [, id] of st.waveLinks) expect(links.has(id), id).toBe(true);
@@ -289,7 +293,7 @@ describe('gacha', () => {
   });
   it('pays gold when the board has no room', () => {
     const sim = newSim(8);
-    for (let i = 0; i < sim.cells.length; i++) sim.cells[i] = { id: 'cough', n: 3, cds: [0, 0, 0], nx: 0 };
+    for (let i = 0; i < sim.cells.length; i++) sim.cells[i] = { id: 'cough', n: 3, cds: [0, 0, 0], age: 0 };
     let r = { ok: false, id: '', placed: false };
     for (let k = 0; k < 40 && !r.ok; k++) { sim.coins = 1; r = gamble(sim, 1); }
     expect(r.ok).toBe(true);
@@ -344,18 +348,94 @@ describe('flow without quizzes (FLOW off)', () => {
 
 describe('balance', () => {
   it.each(['airway', 'stomach'])('%s lands in the target band: careful bot wins sometimes, careless never', stage => {
-    const N = 80; // with the quizzes off the careful bot sits near 11-20%, so 80 runs keep the guard from flickering
+    const N = 80; // 2026-12-01 harder late game: the careful bot sits near 5-9%, so the lower guard is a sanity check (it must still win sometimes)
     const run = (p: 'smart' | 'human' | 'dumb') => Array.from({ length: N }, (_, i) => runBot(7000 + i * 13, p, { stage }));
     const s = run('smart'), h = run('human'), d = run('dumb');
     const wins = (a: { win: boolean }[]) => a.filter(x => x.win).length / a.length;
     const avg = (a: { wave: number }[]) => a.reduce((x, y) => x + y.wave, 0) / a.length;
     console.log(stage + ' win smart ' + wins(s).toFixed(2) + ' human ' + wins(h).toFixed(2) + ' dumb ' + wins(d).toFixed(2) + ' · avg wave ' + avg(s).toFixed(1) + '/' + avg(h).toFixed(1) + '/' + avg(d).toFixed(1));
-    expect(wins(s)).toBeGreaterThan(0.05);
+    expect(wins(s)).toBeGreaterThan(0.01);
     expect(wins(s)).toBeLessThan(0.5);
     expect(wins(h)).toBeLessThan(0.3);
     expect(wins(d)).toBe(0);
-    expect(avg(s)).toBeGreaterThan(avg(d));
+    // careful play must pay off. Average wave alone is a near tie now (careless runs die of a full board on 14-18, careful ones at the 15 and 20 bosses), so compare the score
+    const score = (a: { score: number }[]) => a.reduce((x, y) => x + y.score, 0) / a.length;
+    expect(score(s)).toBeGreaterThan(score(d));
     const myth = s.filter(x => x.mythW > 0);
     expect(myth.reduce((a, b) => a + b.mythW, 0) / Math.max(1, myth.length)).toBeGreaterThan(5); // mythics are no longer an early-game freebie
   }, 120000);
+});
+describe('every unit attacks, poor matchups miss (2026-12-01)', () => {
+  const still = (s: ReturnType<typeof newSim>, id: string, at = 5) => { const e = spawn(s, id, '', '', at)!; e.hp = e.max = 1e9; e.def = { ...e.def, spd: 0, fade: 0, skill: null }; return e; };
+  it('antibiotics shoot a cold but mostly miss, and barely scratch it', () => {
+    const s = newSim(21);
+    startWave(s); s.queue = [];
+    place(s, 'abx', 0); still(s, 'cold');
+    let shots = 0, miss = 0, noeff = 0;
+    for (let i = 0; i < 400; i++) { tick(s, 0.05); for (const e of s.events) { if (e.t === 'shot') shots++; if (e.t === 'miss') miss++; if (e.t === 'noeff') noeff++; } s.events.length = 0; }
+    expect(shots).toBeGreaterThan(10);
+    expect(noeff).toBe(0);
+    expect(miss / shots).toBeGreaterThan(0.6);
+    const vsCold = s.dmgBy.abx || 0;
+    const b = newSim(21); startWave(b); b.queue = []; place(b, 'abx', 0); still(b, 'bact');
+    for (let i = 0; i < 400; i++) { tick(b, 0.05); b.events.length = 0; }
+    expect(vsCold).toBeLessThan((b.dmgBy.abx || 0) * 0.05);
+  });
+  it('good matchups always land, bosses dodge what does not work on them even more', () => {
+    const s = newSim(22); startWave(s);
+    const cold = spawn(s, 'cold')!, boss = spawn(s, 'bossAsthma')!;
+    expect(hitChance(2.5, cold)).toBe(1);
+    expect(hitChance(0, boss)).toBeLessThan(hitChance(0, cold));
+    expect(hitChance(0.5, cold)).toBeGreaterThan(hitChance(0, cold));
+  });
+});
+
+describe('learning rules added 2026-12-01', () => {
+  it('a flu vaccine works only after it has been on the board for a while', () => {
+    const run = (wait: number): number => {
+      const s = newSim(23);
+      startWave(s); s.queue = [];
+      place(s, 'macro', 0); const v = place(s, 'vax', 19); s.cells[v]!.age = wait;
+      const e = spawn(s, 'flu', '', '', 5)!; e.hp = e.max = 1e9; e.def = { ...e.def, spd: 0 };
+      for (let i = 0; i < 20; i++) tick(s, 0.05);
+      return s.dmgBy.macro || 0;
+    };
+    expect(run(30)).toBeGreaterThan(run(0) * 1.3);
+  });
+  it('the inhaled controller grows with steady use and starts over when sold', () => {
+    const s = newSim(24);
+    const i = place(s, 'ics');
+    expect(steadyOf(s, 'ics')).toBeCloseTo(0.5);
+    s.cells[i]!.age = 30;
+    expect(steadyOf(s, 'ics')).toBeCloseTo(1);
+    sell(s, i); place(s, 'ics');
+    expect(steadyOf(s, 'ics')).toBeCloseTo(0.5);
+    expect(steadyOf(s, 'abx')).toBe(1);
+  });
+  it('an acid reducer dulls stomach acid against food-poisoning germs', () => {
+    const run = (ppi: boolean): number => {
+      const s = newSim(25, { stage: 'stomach' });
+      startWave(s); s.queue = [];
+      place(s, 'gacid', 0); if (ppi) place(s, 'ppi', 19);
+      const e = spawn(s, 'germ', '', '', 5)!; e.hp = e.max = 1e9; e.def = { ...e.def, spd: 0 };
+      for (let i = 0; i < 100; i++) tick(s, 0.05);
+      return s.dmgBy.gacid || 0;
+    };
+    expect(run(true)).toBeLessThan(run(false) * 0.6);
+  });
+  it('antibiotics on a cold count as misuse with the virus line', () => {
+    const s = newSim(26);
+    startWave(s); s.queue = [];
+    place(s, 'abx'); spawn(s, 'cold', '', '', 5);
+    s.events.length = 0;
+    expect(useAbx(s)).toBe(0);
+    expect(s.events.find(e => e.t === 'abx')!.wrong).toBe(true);
+  });
+  it('waves up to 10 keep their numbers and later waves get harder', () => {
+    const base = (w: number): number => TUNE.hp * Math.pow(TUNE.grow, w - 1);
+    for (let w = 1; w <= TUNE.late; w++) expect(hpScale(w)).toBeCloseTo(base(w));
+    expect(TUNE.late).toBe(10);
+    expect(hpScale(20)).toBeGreaterThan(base(20));
+    expect(TUNE.lateBoss).toBeGreaterThan(1);
+  });
 });

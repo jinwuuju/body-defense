@@ -12,7 +12,8 @@ export const BASE_CAP = 50;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Ev = { t: string; [k: string]: any };
-export interface Cell { id: string; n: number; cds: number[]; nx: number; }
+/** age: seconds on the board while the game runs (a vaccine needs time, a controller works by steady use). Moving keeps it; selling or merging starts over. */
+export interface Cell { id: string; n: number; cds: number[]; age: number; }
 export interface Enemy {
   uid: number; def: EnemyDef; hp: number; max: number; s: number; x: number; y: number;
   slowT: number; slowAmt: number; markT: number; flash: number; skillT: number; skill2T: number;
@@ -86,8 +87,21 @@ export function odds(wave: number): number[] {
   return [1 - l - e - r, r, e, l];
 }
 export function mul(u: UnitDef, e: Enemy): number { const m = u.mult[e.def.kind]; return m === undefined ? u.def : m; }
+/** Every unit attacks everything; the matchup decides how often it lands. A good match (1 and up) always lands, a weak one is dodged now and then,
+ *  and one that does not work on that enemy (0: antibiotics on a virus) is dodged most of the time, by bosses even more (docs/GUIDE.md §15). */
+export function hitChance(m: number, e: Enemy): number { return m >= 1 ? 1 : m > 0 ? 0.5 + 0.5 * m : TUNE.offHit * (e.def.boss ? 0.5 : 1); }
+/** Damage multiplier when a shot lands: weak matches keep their old average (m / chance); ones that do not work only graze. */
+export function landMul(m: number, h: number): number { return m >= 1 ? m : m > 0 ? m / h : TUNE.offDmg; }
+/** Strength of a steady-use unit (inhaled controller): half when placed, full after `steady` seconds on the board. Other units 1. */
+export function steadyOf(sim: Sim, id: string): number {
+  const s = UNIT[id] ? UNIT[id].steady : 0;
+  if (!s) return 1;
+  let a = 0;
+  for (const c of sim.cells) if (c && c.id === id && c.age > a) a = c.age;
+  return 0.5 + 0.5 * Math.min(1, a / s);
+}
 function upOf(sim: Sim, u: UnitDef): number { return u.fam === 'prevent' ? 0 : sim.up[u.fam]; }
-function mk(id: string): Cell { return { id, n: 1, cds: [0.2, 0.45, 0.7], nx: 0 }; }
+function mk(id: string): Cell { return { id, n: 1, cds: [0.2, 0.45, 0.7], age: 0 }; }
 function pick(sim: Sim, tier: number): string { const p = poolOf(sim.st)[tier]; return p[Math.floor(sim.rnd() * p.length)]; }
 function rollTier(sim: Sim): number {
   if (sim.summons < 4) return 0; // the first few summons are always basic attackers
@@ -185,7 +199,8 @@ export function gamble(sim: Sim, tier: number): { ok: boolean; id: string; place
   sim.events.push({ t: 'gamble', tier, ok: true, id, placed: cell >= 0 });
   return { ok: true, id, placed: cell >= 0 };
 }
-function hpScale(w: number): number { return TUNE.hp * Math.pow(TUNE.grow, Math.max(0, w - 1)); }
+/** Enemy health at wave w. After TUNE.late (wave 10) health grows faster by lateGrow per wave, so the first ten waves stay as they were. */
+export function hpScale(w: number): number { return TUNE.hp * Math.pow(TUNE.grow, Math.max(0, w - 1)) * Math.pow(TUNE.lateGrow, Math.max(0, w - TUNE.late)); }
 export function spawn(sim: Sim, id: string, label = '', cardId = '', s = 0): Enemy | null {
   const def = ENEMY[id];
   const b = sim.st.block;
@@ -193,7 +208,7 @@ export function spawn(sim: Sim, id: string, label = '', cardId = '', s = 0): Ene
     const block = Math.min(b.max, b.per * count(sim, b.unit));
     if (block > 0 && sim.rnd() < block) { sim.blocked++; sim.gold += 1; sim.events.push({ t: 'block', x: PX0, y: PY0 }); return null; }
   }
-  const max = Math.round(def.hp * (def.boss ? TUNE.boss : hpScale(sim.wave)));
+  const max = Math.round(def.hp * (def.boss ? TUNE.boss * (sim.wave > TUNE.late ? TUNE.lateBoss : 1) : hpScale(sim.wave)));
   const p = pathPos(s);
   const e: Enemy = { uid: sim.uid++, def, hp: max, max, s, x: p.x, y: p.y, slowT: 0, slowAmt: 0, markT: 0, flash: 0, skillT: 0, skill2T: 0, label, cardId, age: 0 };
   sim.enemies.push(e);
@@ -208,7 +223,7 @@ export function startWave(sim: Sim): void {
   const list: string[] = [], c = sim.st.comp;
   for (const [id, n0] of w.spawns) {
     const rank = ENEMY[id].elite || ENEMY[id].boss;
-    const n = rank ? n0 : Math.round(n0 * TUNE.cnt * (c && sim.complication > 0 && sim.wave >= c.from && id === c.id ? c.mul : 1));
+    const n = rank ? n0 : Math.round(n0 * TUNE.cnt * (sim.wave > TUNE.late ? TUNE.lateCnt : 1) * (c && sim.complication > 0 && sim.wave >= c.from && id === c.id ? c.mul : 1));
     for (let i = 0; i < n; i++) list.push(id);
   }
   for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(sim.rnd() * (i + 1)); const tmp = list[i]; list[i] = list[j]; list[j] = tmp; }
@@ -263,22 +278,26 @@ function hurt(sim: Sim, e: Enemy, raw: number, u: UnitDef | null, m: number, cri
   if (e.hp <= 0) return;
   let d = raw * m;
   if (e.markT > 0) d *= 1.4;
-  for (const b of ctx.buffs) if ((!b.fam || (!!u && u.fam === b.fam)) && (!b.kind || e.def.kind === b.kind) && (!b.rank || e.def.boss || e.def.elite)) d *= b.mul;
+  for (const b of ctx.buffs) if ((!b.fam || (!!u && u.fam === b.fam)) && (!b.by || (!!u && b.by.includes(u.id))) && (!b.kind || e.def.kind === b.kind) && (!b.rank || e.def.boss || e.def.elite)) d *= b.mul;
   if (e.def.boss) { d *= sim.bossBuff; if (e.def.triggers.some(k => ctx.kinds.has(k))) d *= 0.5; }
   if (crit) d *= 2;
   d = Math.max(1, Math.round(d));
   let dealt = Math.min(d, e.hp);
   const hp0 = e.hp;
   e.hp -= d; e.flash = 0.09;
-  sim.events.push({ t: 'hit', uid: e.uid, x: e.x, y: e.y, d, eff: m >= 1.5 ? 2 : 1, crit, boss: e.def.boss, z: u ? u.tier : 3 });
-  if (u && u.execute > 0 && !e.def.boss && !e.def.elite && e.hp > 0 && e.hp / e.max < u.execute) { dealt += e.hp; e.hp = 0; sim.events.push({ t: 'eat', x: e.x, y: e.y }); }
+  sim.events.push({ t: 'hit', uid: e.uid, x: e.x, y: e.y, d, eff: m >= 1.5 ? 2 : m < 0.5 ? 0 : 1, crit, boss: e.def.boss, z: u ? u.tier : 3 });
+  if (u && u.execute > 0 && m >= 0.5 && !e.def.boss && !e.def.elite && e.hp > 0 && e.hp / e.max < u.execute) { dealt += e.hp; e.hp = 0; sim.events.push({ t: 'eat', x: e.x, y: e.y }); }
   if (src) { sim.dmgBy[src] = (sim.dmgBy[src] || 0) + dealt; sim.dmgTotal += dealt; }
   if (e.hp <= 0) die(sim, e, d >= hp0 * 3);
 }
-function strike(sim: Sim, u: UnitDef, e: Enemy, raw: number, ctx: Ctx): void {
+/** One shot at one enemy. It may be dodged (hitChance); a graze on an enemy it does not work on deals offDmg and nothing else. */
+function strike(sim: Sim, u: UnitDef, e: Enemy, raw: number, ctx: Ctx, x0: number, y0: number): void {
   const m = mul(u, e);
-  if (m <= 0 || e.hp <= 0) return;
-  hurt(sim, e, raw, u, m, sim.rnd() < 0.1, ctx);
+  if (e.hp <= 0) return;
+  const h = hitChance(m, e);
+  if (h < 1 && sim.rnd() >= h) { sim.events.push({ t: 'miss', uid: e.uid, x: e.x, y: e.y, x0, y0, off: m <= 0 }); return; }
+  hurt(sim, e, raw, u, landMul(m, h), sim.rnd() < 0.1, ctx);
+  if (m <= 0) return; // a graze: no slow, push or mark
   if (e.hp <= 0) return;
   if (u.slow > 0) { e.slowT = 1.6; e.slowAmt = Math.max(e.slowAmt, e.def.boss ? u.slow * 0.4 : u.slow); }
   if (u.knock > 0 && !e.def.boss) e.s = Math.max(0, e.s - (e.def.elite ? u.knock * 0.4 : u.knock));
@@ -292,17 +311,13 @@ function pickTarget(sim: Sim, u: UnitDef, x: number, y: number): Enemy | null {
     const dx = e.x - x, dy = e.y - y;
     if (dx * dx + dy * dy > r2) continue;
     const m = mul(u, e);
-    if (m <= 0) continue;
-    const sc = m * 100 + (e.def.boss ? 5 : 0) + (1 - e.hp / e.max) * 10;
+    // a unit with only poor matchups in range still shoots; good matchups come first
+    const sc = (m > 0 ? m : TUNE.offHit * TUNE.offDmg) * 100 + (e.def.boss ? 5 : 0) + (1 - e.hp / e.max) * 10;
     if (sc > bs) { bs = sc; best = e; }
   }
   return best;
 }
-function blockedInRange(sim: Sim, u: UnitDef, x: number, y: number): boolean {
-  const r2 = u.range * u.range;
-  for (const e of sim.enemies) { const dx = e.x - x, dy = e.y - y; if (dx * dx + dy * dy <= r2 && mul(u, e) <= 0) return true; }
-  return false;
-}
+
 
 /** The stage's manual skill (antibiotics in stage 1, eradication in stage 2) is ready when its unit is on the board. */
 export function abxReady(sim: Sim): boolean { const k = sim.st.skill; return !!k && count(sim, k.unit) > 0 && sim.abxCd <= 0 && !sim.over && sim.wave > 0 && !sim.need; }
@@ -314,7 +329,7 @@ export function useAbx(sim: Sim): number {
   const targets = sim.enemies.filter(e => k.kinds.includes(e.def.kind) && e.hp > 0);
   if (!targets.length) {
     sim.misuse++; sim.misuseTotal++;
-    sim.events.push({ t: 'abx', ok: false, misuse: sim.misuse, unit: k.unit });
+    sim.events.push({ t: 'abx', ok: false, misuse: sim.misuse, unit: k.unit, wrong: !!k.wrong && sim.enemies.some(e => k.wrong!.kinds.includes(e.def.kind)) });
     if (sim.misuse >= 3) { sim.misuse = 0; spawn(sim, k.resist, '', '', 1); spawn(sim, k.resist, '', '', 14); sim.events.push({ t: 'resist' }); }
     return 0;
   }
@@ -351,7 +366,16 @@ export function tick(sim: Sim, dt: number): void {
   while (sim.queue.length && sim.queue[0].at <= sim.waveT) { const q = sim.queue.shift()!; spawn(sim, q.id, q.label, q.cardId); }
   const kinds = new Set<Kind>();
   for (const e of sim.enemies) kinds.add(e.def.kind);
-  const ctx: Ctx = { buffs: sim.st.buffs.filter(b => count(sim, b.unit) > 0), kinds };
+  // cells age while the game runs: a vaccine starts working after `delay` seconds, a controller grows with steady use
+  for (let i = 0; i < sim.cells.length; i++) {
+    const c = sim.cells[i];
+    if (!c) continue;
+    const a0 = c.age, st = UNIT[c.id].steady;
+    c.age += dt;
+    for (const b of sim.st.buffs) if (b.unit === c.id && b.delay && a0 < b.delay && c.age >= b.delay) sim.events.push({ t: 'ready', cell: i, id: c.id, text: b.ready || '준비 완료!' });
+    if (st && a0 < st && c.age >= st) sim.events.push({ t: 'ready', cell: i, id: c.id, text: '꾸준히 · 최대!' });
+  }
+  const ctx: Ctx = { buffs: sim.st.buffs.filter(b => sim.cells.some(c => !!c && c.id === b.unit && c.age >= (b.delay || 0))), kinds };
   const born: [string, number][] = [];
   for (const e of sim.enemies) {
     e.age += dt;
@@ -375,7 +399,7 @@ export function tick(sim: Sim, dt: number): void {
     if (e.def.ctrl && e.skill2T >= 0.5) {
       e.skill2T = 0;
       const n = count(sim, e.def.ctrl);
-      if (n > 0) hurt(sim, e, 160 * n * (1 + 0.2 * sim.up.med), null, 1, false, ctx, e.def.ctrl);
+      if (n > 0) hurt(sim, e, 160 * n * (1 + 0.2 * sim.up.med) * steadyOf(sim, e.def.ctrl), null, 1, false, ctx, e.def.ctrl);
       else if (e.hp > 0) e.hp = Math.min(e.max, e.hp + e.max * 0.002);
     }
   }
@@ -385,27 +409,22 @@ export function tick(sim: Sim, dt: number): void {
     const c = sim.cells[i];
     if (!c) continue;
     const u = UNIT[c.id];
-    if (c.nx > 0) c.nx -= dt;
     if (u.dmg <= 0) continue;
     const md = sim.mods[c.id], p = cellCenter(i), rate = (u.weak && kinds.has(u.weak) ? 0.5 : 1) * (1 + (md ? md.spd : 0)), raw = u.dmg * (1 + 0.2 * upOf(sim, u)) * (1 + sim.allDmg + (md ? md.dmg : 0));
     for (let k = 0; k < c.n; k++) {
       c.cds[k] -= dt * rate;
       if (c.cds[k] > 0) continue;
       const tg = pickTarget(sim, u, p.x, p.y);
-      if (!tg) {
-        c.cds[k] = 0.15;
-        if (c.nx <= 0 && blockedInRange(sim, u, p.x, p.y)) { c.nx = 2.5; sim.events.push({ t: 'noeff', cell: i, x: p.x, y: p.y }); }
-        continue;
-      }
+      if (!tg) { c.cds[k] = 0.15; continue; }
       c.cds[k] = u.cd * (0.92 + sim.rnd() * 0.16);
       sim.events.push({ t: 'shot', cell: i, k, x0: p.x, y0: p.y, x1: tg.x, y1: tg.y, tu: tg.uid, id: u.id, aoe: u.aoe, all: u.all, range: u.range });
       if (u.all) {
         const r2 = u.range * u.range;
-        for (const e of sim.enemies) { const dx = e.x - p.x, dy = e.y - p.y; if (dx * dx + dy * dy <= r2) strike(sim, u, e, raw, ctx); }
+        for (const e of sim.enemies) { const dx = e.x - p.x, dy = e.y - p.y; if (dx * dx + dy * dy <= r2) strike(sim, u, e, raw, ctx, p.x, p.y); }
       } else if (u.aoe > 0) {
         const r2 = u.aoe * u.aoe, tx = tg.x, ty = tg.y;
-        for (const e of sim.enemies) { const dx = e.x - tx, dy = e.y - ty; if (dx * dx + dy * dy <= r2) strike(sim, u, e, raw, ctx); }
-      } else strike(sim, u, tg, raw, ctx);
+        for (const e of sim.enemies) { const dx = e.x - tx, dy = e.y - ty; if (dx * dx + dy * dy <= r2) strike(sim, u, e, raw, ctx, p.x, p.y); }
+      } else strike(sim, u, tg, raw, ctx, p.x, p.y);
     }
   }
   if (sim.enemies.some(e => e.hp <= 0)) sim.enemies = sim.enemies.filter(e => e.hp > 0);

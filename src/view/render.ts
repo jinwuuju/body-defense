@@ -25,6 +25,7 @@ export interface View {
   t: number; shake: number; stop: number; slow: number; flash: number; flashCol: string;
   parts: Part[]; floats: Float[]; fx: Fx[]; rings: Ring[]; ghosts: Ghost[]; decals: Decal[]; motes: Mote[];
   kick: number[][]; kdx: number[][]; kdy: number[][]; pop: number[]; drop: number[]; lastStop: number;
+  /** last 「회피」 pop, so a crowd of misses stays readable */ lastMiss: number;
   recoil: Map<number, number[]>; bubbles: Map<number, { text: string; t: number }>;
   /** stage drawn: scene, anatomy map and cut-ins */ stage: string;
   sel: number; zone: number; scene: HTMLCanvasElement | null; sceneKey: string; goldBump: number; intro: Intro | null; comboPop: number;
@@ -45,7 +46,7 @@ export function newView(stage = 'airway'): View {
   const grid = (): number[][] => Array.from({ length: COLS * ROWS }, () => [0, 0, 0]);
   return {
     t: 0, shake: 0, stop: 0, slow: 0, flash: 0, flashCol: '#ffffff', parts: [], floats: [], fx: [], rings: [], ghosts: [], decals: [], motes: [],
-    kick: grid(), kdx: grid(), kdy: grid(), pop: new Array<number>(COLS * ROWS).fill(0), drop: new Array<number>(COLS * ROWS).fill(0), lastStop: -9,
+    kick: grid(), kdx: grid(), kdy: grid(), pop: new Array<number>(COLS * ROWS).fill(0), drop: new Array<number>(COLS * ROWS).fill(0), lastStop: -9, lastMiss: -9,
     recoil: new Map(), bubbles: new Map(), sel: -1, zone: 0, stage, scene: null, sceneKey: '', goldBump: 0, intro: null, comboPop: 0, drag: null, skins: {},
     shards: [], loot: [], trail: new Map(), bossTrail: 1, multi: { n: 0, last: -9, x: 0, y: 0 }, heat: 0, coinBump: 0, goldAt: null, coinAt: null,
   };
@@ -295,7 +296,7 @@ export function feed(v: View, ev: Ev): void {
     case 'hit': {
       const z = Math.min(4, ev.z ?? 1), strong = ev.crit || ev.eff === 2;
       // numbers: chip damage up to 20 on screen, strong hits up to 40, crits up to 60, so late waves stay readable
-      if (v.floats.length < (ev.crit ? 60 : strong ? 40 : 20)) num(v, ev.x + (Math.random() - 0.5) * 8, ev.y - 8, ev.d, ev.crit ? '#ff9f43' : ev.eff === 2 ? '#ffe066' : z >= 4 ? '#ffc8dc' : '#ffffff', ev.crit ? 2 : TIER_LOOK[z].digits, ev.crit ? 0.9 : ev.eff === 2 ? 0.5 : z >= 3 ? 0.35 : 0);
+      if (v.floats.length < (ev.crit ? 60 : strong ? 40 : 20)) num(v, ev.x + (Math.random() - 0.5) * 8, ev.y - 8, ev.d, ev.crit ? '#ff9f43' : ev.eff === 2 ? '#ffe066' : ev.eff === 0 ? '#aaa3bb' : z >= 4 ? '#ffc8dc' : '#ffffff', ev.crit ? 2 : TIER_LOOK[z].digits, ev.crit ? 0.9 : ev.eff === 2 ? 0.5 : z >= 3 ? 0.35 : 0);
       // hit sparks leave room under the particle cap for kills, which matter more
       if (v.parts.length < 300) burst(v, ev.x, ev.y, (ev.crit ? 5 : 1) + (z >= 3 ? 1 : 0), ev.eff === 2 ? '#ffe9a8' : z >= 3 ? TIER_COLOR[z] : '#ffffff', 36 + z * 8, 0, ev.crit || z >= 3);
       if (ev.crit) { v.shake = Math.max(v.shake, ev.boss ? 2.2 : 1.3); ring(v, ev.x, ev.y, 1, 8, 0.16, '#ff9f43', 1); sfx('crit'); } else sfx('hit');
@@ -335,7 +336,14 @@ export function feed(v: View, ev: Ev): void {
     }
     case 'gamble': if (ev.ok && ev.tier >= 3) text(v, 90, 96, TIER_NAME[ev.tier] + ' 획득!', TIER_COLOR[ev.tier], 13); break;
     case 'block': fx(v, 'shield', 0, 0, PX0, PY0 - 6, 0.3, '#7fdcca'); text(v, PX0 + 14, PY0 - 14, '차단', '#7fdcca', 6); sfx('block'); break;
-    case 'noeff': text(v, ev.x, ev.y - 13, '무효', '#d9d2e6', 6); sfx('noeff'); break;
+    case 'miss': {
+      // a dodge: the enemy sidesteps and a grey 「회피」 pops (rate limited; misses on an enemy the unit does not work on show more often)
+      const dx = ev.x - ev.x0, dy = ev.y - ev.y0, len = Math.hypot(dx, dy) || 1;
+      v.recoil.set(ev.uid, [-dy / len, dx / len, 0.12]);
+      if (v.t - v.lastMiss > (ev.off ? 0.06 : 0.14) && v.floats.length < 28) { v.lastMiss = v.t; text(v, ev.x + (Math.random() - 0.5) * 6, ev.y - 11, '회피', ev.off ? '#cfc8de' : '#ece8f4', 6); sfx('miss'); }
+      break;
+    }
+    case 'ready': { const p = cellCenter(ev.cell); text(v, p.x, p.y - 16, ev.text, '#7fdcca', 7, 0.4); ring(v, p.x, p.y, 3, 16, 0.4, '#7fdcca', 1.5); sfx('upgrade'); break; }
     case 'eat': text(v, ev.x, ev.y - 9, '꿀꺽', '#d6b8ff', 6); ring(v, ev.x, ev.y, 8, 1, 0.18, '#c9a6ff', 2); break;
     case 'fade': burst(v, ev.x, ev.y, 6, '#b3b3be', 20, -80); break;
     case 'skill': text(v, ev.x, ev.y - 22, ev.text, '#ff8f84', 8); ring(v, ev.x, ev.y, 6, 32, 0.4, '#ff5a6a', 2); v.shake = Math.max(v.shake, 2.5); sfx('skill'); break;
@@ -493,6 +501,9 @@ function drawCells(g: Ctx, sim: Sim, v: View, dt: number): void {
         else for (let j = 0; j < S.n; j++) v.parts.push({ x: p.x + S.dx, y: p.y - 4, vx: 6 + Math.random() * 14, vy: -6 - Math.random() * 10, life: 0.8, max: 0.8, col: S.col, size: Math.random() < 0.4 ? 2 : 1, grav: -14, line: false });
       }
     }
+    // charge bar under units that need time on the board: a vaccine before it works, a controller until full strength
+    const wait = sim.st.buffs.find(b => b.unit === c.id && b.delay)?.delay || u.steady;
+    if (wait && c.age < wait && !faded) { g.fillStyle = '#22151d'; g.fillRect(p.x - 8, p.y + 10, 16, 3); g.fillStyle = '#7fdcca'; g.fillRect(p.x - 7, p.y + 11, Math.round(14 * Math.min(1, c.age / wait)), 1); }
     if (u.weak && present.has(u.weak)) { g.fillStyle = u.weak === 'smoke' ? 'rgba(150,150,166,0.9)' : 'rgba(244,190,214,0.95)'; const by = p.y - 13 + Math.round(Math.sin(v.t * 3 + i)); g.fillRect(p.x + 4, by, 4, 2); g.fillRect(p.x + 5, by - 1, 2, 1); }
     if (ready) {
       const by = p.y - 14 + Math.round(Math.sin(v.t * 6) * 1.5);
