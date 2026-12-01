@@ -20,8 +20,8 @@ export const TIER_LOOK: TierLook[] = [
   { scale: 0.86, hover: 0, plate: 8, rim: '', aura: 0, rays: 0, halo: false, wings: false, orbs: 0, flames: false, ambient: 0, digits: 1, shake: 0, stop: 0 },
   { scale: 1, hover: 0, plate: 9.5, rim: '', aura: 0, rays: 0, halo: false, wings: false, orbs: 0, flames: false, ambient: 0, digits: 1, shake: 0, stop: 0 },
   { scale: 1.14, hover: 0.8, plate: 10.5, rim: '#d8c2ff', aura: 12, rays: 0, halo: false, wings: false, orbs: 0, flames: false, ambient: 1.5, digits: 1, shake: 0, stop: 0 },
-  { scale: 1.3, hover: 1.5, plate: 11.5, rim: '#ffe08a', aura: 16, rays: 8, halo: true, wings: false, orbs: 0, flames: false, ambient: 3.5, digits: 2, shake: 0.9, stop: 0 },
-  { scale: 1.46, hover: 2.5, plate: 12.5, rim: '#ffb8cf', aura: 20, rays: 12, halo: true, wings: true, orbs: 3, flames: true, ambient: 7, digits: 2, shake: 1.8, stop: 0.035 },
+  { scale: 1.3, hover: 1.5, plate: 11.5, rim: '#ffe08a', aura: 13, rays: 6, halo: true, wings: false, orbs: 0, flames: false, ambient: 2, digits: 2, shake: 0.4, stop: 0 },
+  { scale: 1.46, hover: 2, plate: 12.5, rim: '#ffb8cf', aura: 15, rays: 8, halo: true, wings: true, orbs: 2, flames: true, ambient: 3.5, digits: 2, shake: 0.7, stop: 0.02 },
 ];
 
 const TAU = Math.PI * 2;
@@ -70,7 +70,7 @@ function ring(g: Ctx, x: number, y: number, rx: number, ry: number, a0 = 0, a1 =
 export function plate(g: Ctx, z: number, x: number, y: number, t: number, col: string): void {
   const L = TIER_LOOK[z], rx = L.plate, ry = rx * 0.36;
   g.save();
-  if (z >= 3) glow(g, x, y - 2, rx + 9, z >= 4 ? hue(t * 80) : col, 0.45 + 0.12 * Math.sin(t * 4));
+  if (z >= 3) glow(g, x, y - 2, rx + 6, z >= 4 ? hue(t * 80) : col, 0.3 + 0.08 * Math.sin(t * 4));
   g.globalAlpha = 0.32; g.fillStyle = '#22151d'; oval(g, x, y + 1.3, rx + 1, ry + 0.6);
   if (z <= 1) {
     g.globalAlpha = 0.92; g.fillStyle = col; oval(g, x, y, rx, ry);
@@ -97,9 +97,9 @@ export function plate(g: Ctx, z: number, x: number, y: number, t: number, col: s
 
 /** Flickering rainbow flames that rise around a mythic unit. */
 function flames(g: Ctx, x: number, y: number, t: number): void {
-  for (let i = 0; i < 10; i++) {
-    const ph = (t * 1.3 + i / 10) % 1, fx = x + Math.sin(i * 2.4 + t * 2) * 9 * (1 - ph * 0.5), fy = y + 9 - ph * 22, r = 4.5 * (1 - ph) + 1;
-    glow(g, fx, fy, r * 1.8, hue(t * 80 + i * 25), 0.5 * (1 - ph));
+  for (let i = 0; i < 6; i++) {
+    const ph = (t * 1.1 + i / 6) % 1, fx = x + Math.sin(i * 2.4 + t * 2) * 7 * (1 - ph * 0.5), fy = y + 8 - ph * 16, r = 3.5 * (1 - ph) + 1;
+    glow(g, fx, fy, r * 1.5, hue(t * 80 + i * 40), 0.32 * (1 - ph));
   }
 }
 
@@ -108,9 +108,9 @@ export function auraBack(g: Ctx, z: number, x: number, y: number, t: number, col
   const L = TIER_LOOK[z];
   if (!L.aura) return;
   g.save();
-  if (L.rays) rays(g, x, y, L.rays, L.aura + 10 + Math.sin(t * 2) * 2, t * (z >= 4 ? 0.9 : 0.5), z >= 4 ? [hue(t * 80), '#fff3c4'] : [col, '#fff3c4'], z >= 4 ? 0.55 : 0.42);
+  if (L.rays) rays(g, x, y, L.rays, L.aura + 6 + Math.sin(t * 2) * 1.5, t * (z >= 4 ? 0.6 : 0.4), z >= 4 ? [hue(t * 80), '#fff3c4'] : [col, '#fff3c4'], z >= 4 ? 0.32 : 0.28);
   if (L.flames) flames(g, x, y, t);
-  glow(g, x, y, L.aura + Math.sin(t * 3) * 1.5, z >= 4 ? hue(t * 80 + 60) : col, z >= 3 ? 0.5 : 0.42);
+  glow(g, x, y, L.aura + Math.sin(t * 3) * 1.2, z >= 4 ? hue(t * 80 + 60) : col, 0.36);
   g.restore();
 }
 
@@ -120,8 +120,8 @@ export function orbs(g: Ctx, z: number, x: number, y: number, t: number, front: 
   for (let k = 0; k < n; k++) {
     const a = t * 2.2 + (k / n) * TAU, s = Math.sin(a);
     if ((s > 0) !== front) continue;
-    const ox = x + Math.cos(a) * 13, oy = y + 3 + s * 4.5;
-    glow(g, ox, oy, 4.5, hue(t * 80 + k * 120), 0.75);
+    const ox = x + Math.cos(a) * 11, oy = y + 3 + s * 4;
+    glow(g, ox, oy, 3.5, hue(t * 80 + k * 120), 0.6);
     g.fillStyle = '#ffffff'; g.fillRect(Math.round(ox) - 1, Math.round(oy) - 1, 2, 2);
   }
 }

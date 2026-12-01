@@ -77,14 +77,14 @@ function fx(v: View, k: string, x0: number, y0: number, x1: number, y1: number, 
 
 /** Hit-stop is rate limited so a fast mythic does not stutter the game. */
 function hitStop(v: View, s: number): void {
-  if (s > 0 && v.t - v.lastStop > 0.28) { v.stop = Math.max(v.stop, s); v.lastStop = v.t; }
+  if (s > 0 && v.t - v.lastStop > 0.6) { v.stop = Math.max(v.stop, s); v.lastStop = v.t; }
 }
 
 /** Hero and up flash at the hand when they fire. */
 function muzzle(v: View, x: number, y: number, z: number): void {
   if (z < 2) return;
-  ring(v, x, y, 1, 3 + z * 1.5, 0.12, TIER_COLOR[z], 1);
-  burst(v, x, y, z - 1, z >= 4 ? '#ffffff' : TIER_COLOR[z], 40, 0, true);
+  ring(v, x, y, 1, 2.5 + z, 0.12, TIER_COLOR[z], 1);
+  burst(v, x, y, Math.max(0, z - 2), z >= 4 ? '#ffffff' : TIER_COLOR[z], 36, 0, true);
 }
 
 function shotFx(v: View, ev: Ev): void {
@@ -103,8 +103,6 @@ function shotFx(v: View, ev: Ev): void {
     case 'avx': fx(v, 'beam', sx, sy, x, y, 0.24, '#8fb0ff', 0, 0, z); sfx('zap'); break;
     case 'esc':
       fx(v, 'conveyor', ev.x0, ev.y0, x, y, 0.36, '#ffb3c6', ev.range, 0, z);
-      fx(v, 'conveyor', ev.x0, ev.y0, x, y, 0.36, '#ffffff', ev.range, 0.09, z);
-      v.shake = Math.max(v.shake, 0.8);
       break;
     case 'memory': fx(v, 'bolt', sx, sy, x, y, 0.2, '#ffe27a', 0, 0, z); sfx('zap'); break;
     case 'guard': fx(v, 'slam', sx, sy, x, y, 0.24, '#8fc0ff', ev.aoe, 0, z); break;
@@ -128,25 +126,25 @@ function impact(v: View, f: Fx): void {
       fx(v, 'star', x, y, x, y, 0.14, '#ffc8c0', 0, 0, 3); v.shake = Math.max(v.shake, 2.5);
       return;
     case 'beam': ring(v, x, y, 1, 9, 0.2, f.col, 1.5); burst(v, x, y, 6, '#dfe8ff', 55, 0, true); break;
-    case 'bolt': burst(v, x, y, 9, '#ffe27a', 85, 0, true); ring(v, x, y, 2, 16, 0.22, '#fff3b0', 2); fx(v, 'star', x, y, x, y, 0.16, '#ffe27a', 0, 0, z); break;
+    case 'bolt': burst(v, x, y, 6, '#ffe27a', 75, 0, true); ring(v, x, y, 2, 12, 0.2, '#fff3b0', 1.5); fx(v, 'star', x, y, x, y, 0.16, '#ffe27a', 0, 0, z); break;
     case 'chomp': burst(v, x, y, 4, '#c9a6ff', 34); break;
     case 'slash': burst(v, x, y, 3, '#c9a27a', 34); break;
     case 'pellet': burst(v, x, y, z >= 2 ? 3 : 1, '#ffffff', 40, 0, true); break;
     case 'slam':
-      ring(v, x, y, 3, 10 + f.n, 0.32, '#ffffff', 2); ring(v, x, y, 2, 6 + f.n * 0.7, 0.24, f.col, 3); burst(v, x, y, 12, '#cfe3ff', 80);
+      ring(v, x, y, 3, 6 + f.n * 0.7, 0.28, '#ffffff', 1.5); ring(v, x, y, 2, 4 + f.n * 0.5, 0.22, f.col, 2); burst(v, x, y, 8, '#cfe3ff', 70);
       fx(v, 'star', x, y, x, y, 0.18, '#ffffff', 0, 0, z); sfx('boom');
       break;
     case 'land':
       ring(v, x, y, 3, 8 + z * 4, 0.28, TIER_COLOR[z], z >= 3 ? 2 : 1);
       burst(v, x, y, 3 + z * 3, z >= 3 ? '#ffffff' : TIER_COLOR[z], 30 + z * 12, 60);
-      if (z >= 3) v.shake = Math.max(v.shake, 1.5 + z);
+      if (z >= 3) v.shake = Math.max(v.shake, 1 + z * 0.6);
       sfx('land', z);
       return;
     case 'conveyor': case 'sweep': break;
     default: return; // pillar, rays, star, pulse, shield: no landing
   }
   // the higher the tier, the bigger every landing
-  if (z >= 2) ring(v, x, y, 1, 4 + z * 2.5, 0.16, TIER_COLOR[z], 1);
+  if (z >= 2) ring(v, x, y, 1, 3 + z * 1.8, 0.16, TIER_COLOR[z], 1);
   if (z >= 3) {
     v.shake = Math.max(v.shake, T.shake);
     if (f.k !== 'capsule' && f.k !== 'bolt' && f.k !== 'slam') fx(v, 'star', x, y, x, y, 0.12, TIER_COLOR[z], 0, 0, z);
@@ -185,8 +183,8 @@ function arrive(v: View, ev: Ev): void {
   if (z >= 2) { fx(v, 'rays', p.x, p.y, p.x, p.y - 2, 0.5 + 0.2 * z, col, 0, 0.12, z); burst(v, p.x, p.y, 6 + z * 3, col, 55 + z * 10); }
   if (z >= 3) {
     if (!myth) { v.flash = 0.22; v.flashCol = col; }
-    v.shake = Math.max(v.shake, z >= 4 ? 6 : 3.5); v.stop = Math.max(v.stop, 0.09);
-    burst(v, p.x, p.y, 14, '#ffffff', 95, 0, true); buzz(z >= 4 ? 60 : 30);
+    v.shake = Math.max(v.shake, z >= 4 ? 4 : 3); v.stop = Math.max(v.stop, 0.08);
+    burst(v, p.x, p.y, 10, '#ffffff', 85, 0, true); buzz(z >= 4 ? 60 : 30);
   }
   if (!myth) sfx(ev.t, z);
 }
@@ -208,8 +206,8 @@ export function feed(v: View, ev: Ev): void {
     }
     case 'hit': {
       const z = Math.min(4, ev.z ?? 1), strong = ev.crit || ev.eff === 2;
-      if (strong || v.floats.length < 26) num(v, ev.x + (Math.random() - 0.5) * 8, ev.y - 8, ev.d, ev.crit ? '#ff9f43' : ev.eff === 2 ? '#ffe066' : z >= 4 ? '#ffc8dc' : '#ffffff', ev.crit ? 2 : TIER_LOOK[z].digits);
-      burst(v, ev.x, ev.y, (ev.crit ? 5 : 1) + Math.max(0, z - 1), ev.eff === 2 ? '#ffe9a8' : z >= 3 ? TIER_COLOR[z] : '#ffffff', 36 + z * 8, 0, ev.crit || z >= 3);
+      if (strong || v.floats.length < 20) num(v, ev.x + (Math.random() - 0.5) * 8, ev.y - 8, ev.d, ev.crit ? '#ff9f43' : ev.eff === 2 ? '#ffe066' : z >= 4 ? '#ffc8dc' : '#ffffff', ev.crit ? 2 : TIER_LOOK[z].digits);
+      burst(v, ev.x, ev.y, (ev.crit ? 5 : 1) + (z >= 3 ? 1 : 0), ev.eff === 2 ? '#ffe9a8' : z >= 3 ? TIER_COLOR[z] : '#ffffff', 36 + z * 8, 0, ev.crit || z >= 3);
       if (ev.crit) { v.shake = Math.max(v.shake, ev.boss ? 2.2 : 1.3); ring(v, ev.x, ev.y, 1, 8, 0.16, '#ff9f43', 1); sfx('crit'); } else sfx('hit');
       break;
     }
@@ -558,10 +556,10 @@ function drawFx(g: Ctx, v: View, dt: number): void {
       }
       case 'bolt': {
         const sd = f.t * 90;
-        glow(g, f.x1, f.y1, 6 + 8 * q, f.col, 0.7 * q);
+        glow(g, f.x1, f.y1, 4 + 5 * q, f.col, 0.55 * q);
         g.globalAlpha = Math.min(1, q * 1.7); g.lineJoin = 'miter';
         for (let pass = 0; pass < 2; pass++) {
-          g.strokeStyle = pass ? '#ffffff' : f.col; g.lineWidth = pass ? 1 : 3;
+          g.strokeStyle = pass ? '#ffffff' : f.col; g.lineWidth = pass ? 0.9 : 2.4;
           zig(g, f.x0, f.y0, f.x1, f.y1, 6, 4.5, sd);
           g.lineWidth = pass ? 0.6 : 1.6;
           for (const [m, side] of [[0.4, 1], [0.65, -1]]) {
@@ -574,11 +572,11 @@ function drawFx(g: Ctx, v: View, dt: number): void {
       }
       case 'conveyor': {
         const R = 6 + (f.n - 6) * p;
-        g.globalAlpha = q * 0.85; g.strokeStyle = f.col; g.lineWidth = 2.4; g.beginPath(); g.arc(f.x0, f.y0, R, 0, TAU); g.stroke();
+        g.globalAlpha = q * 0.55; g.strokeStyle = f.col; g.lineWidth = 1.6; g.beginPath(); g.arc(f.x0, f.y0, R, 0, TAU); g.stroke();
         g.strokeStyle = '#ffffff'; g.lineWidth = 0.8; g.beginPath(); g.arc(f.x0, f.y0, Math.max(1, R - 3), 0, TAU); g.stroke();
         g.strokeStyle = f.col; g.lineWidth = 1;
-        for (let i = 0; i < 18; i++) {
-          const a = (i / 18) * TAU + f.t * 2, w = Math.sin(f.t * 30 + i) * 0.25;
+        for (let i = 0; i < 10; i++) {
+          const a = (i / 10) * TAU + f.t * 2, w = Math.sin(f.t * 30 + i) * 0.25;
           line(g, f.x0 + Math.cos(a) * R, f.y0 + Math.sin(a) * R, f.x0 + Math.cos(a + w) * (R + 3), f.y0 + Math.sin(a + w) * (R + 3));
         }
         break;
@@ -598,15 +596,15 @@ function drawFx(g: Ctx, v: View, dt: number): void {
         break;
       }
       case 'pillar': {
-        const wd = 5 + f.z * 2.5, hgt = 64 + f.z * 22;
+        const wd = 5 + f.z * 2, hgt = 64 + f.z * 14;
         if (f.z >= 3) glow(g, f.x1, f.y1 - 6, 18 * q + 4, f.col, 0.6 * q);
         g.globalAlpha = q * (f.z >= 2 ? 0.75 : 0.45); g.fillStyle = f.col; g.fillRect(f.x1 - wd * q - 1, f.y1 - hgt, wd * 2 * q + 2, hgt);
         g.fillStyle = '#ffffff'; g.fillRect(f.x1 - 1 - (f.z >= 3 ? 1 : 0), f.y1 - hgt, 2 + (f.z >= 3 ? 2 : 0), hgt);
         break;
       }
-      case 'rays': rays(g, f.x1, f.y1, 8 + f.z * 2, (16 + f.z * 7) * (0.6 + 0.4 * p), f.t * 1.6, f.z >= 4 ? [hue(v.t * 120), '#ffffff'] : [f.col, '#ffffff'], 0.75 * q); break;
+      case 'rays': rays(g, f.x1, f.y1, 8 + f.z, (14 + f.z * 5) * (0.6 + 0.4 * p), f.t * 1.6, f.z >= 4 ? [hue(v.t * 120), '#ffffff'] : [f.col, '#ffffff'], 0.6 * q); break;
       case 'star': {
-        const s = (3 + f.z * 1.6) * (0.6 + 0.4 * q);
+        const s = (2.5 + f.z * 1.1) * (0.6 + 0.4 * q);
         g.globalAlpha = q; sparkle(g, f.x1, f.y1, s * 1.35, f.col); sparkle(g, f.x1, f.y1, s, '#ffffff');
         break;
       }

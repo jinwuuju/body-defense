@@ -1,6 +1,7 @@
 // Persistent notebook (localStorage). Everything the player learned survives between runs.
 import { CARDS, type Card, type CardType } from '../data/desk';
 import type { Meta } from '../core/meta';
+import { SKIN, STAGE } from '../data/meta';
 
 export interface Article { date: string; wave: number; win: boolean; headline: string; facts: string[]; lead: string; plan: string; score: number; }
 export interface Save extends Meta {
@@ -23,6 +24,21 @@ export function loadSave(): Save {
       // keep only fields whose type matches the defaults, so an old or damaged save never breaks the game
       const p = JSON.parse(raw) as Record<string, unknown>, b = base as unknown as Record<string, unknown>, out: Record<string, unknown> = { ...b };
       for (const k of Object.keys(b)) { const v = p[k]; if (v !== undefined && v !== null && typeof v === typeof b[k] && Array.isArray(v) === Array.isArray(b[k])) out[k] = v; }
+      // counters must be non-negative numbers, and number tables must hold numbers only
+      for (const k of ['runs', 'best', 'wins', 'xp', 'money', 'attendCount', 'speed']) { const v = out[k] as number; if (!Number.isFinite(v) || v < 0) out[k] = b[k]; }
+      for (const k of ['chests', 'skins', 'bestScore', 'bestWave', 'clears', 'wrong']) {
+        const t = out[k] as Record<string, unknown>, clean: Record<string, number> = {};
+        for (const [id, v] of Object.entries(t)) if (typeof v === 'number' && Number.isFinite(v) && v >= 0) clean[id] = Math.floor(v);
+        out[k] = clean;
+      }
+      for (const k of ['seenUnits', 'seenEnemies', 'recipes', 'links', 'tips', 'newSkins']) out[k] = (out[k] as unknown[]).filter(x => typeof x === 'string');
+      // only stages and skins that exist, so a removed skin or a typo never reaches the game
+      for (const k of ['chests', 'bestScore', 'bestWave', 'clears']) out[k] = Object.fromEntries(Object.entries(out[k] as Record<string, number>).filter(([id]) => STAGE[id]));
+      out.skins = Object.fromEntries(Object.entries(out.skins as Record<string, number>).filter(([id, lv]) => SKIN[id] && lv > 0));
+      const owned = out.skins as Record<string, number>;
+      out.equip = Object.fromEntries(Object.entries(out.equip as Record<string, unknown>).filter(([unit, v]) => typeof v === 'string' && SKIN[v] && SKIN[v].unit === unit && owned[v]));
+      out.newSkins = (out.newSkins as string[]).filter(id => SKIN[id]);
+      if (!STAGE[out.stage as string]) out.stage = base.stage;
       return out as unknown as Save;
     }
   } catch { /* storage unavailable */ }

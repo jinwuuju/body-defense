@@ -10,7 +10,8 @@
     "build": "npm run typecheck && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "test": "vitest run",
-    "sweep": "SWEEP=1 N=150 vitest run tests/sweep.test.ts"
+    "sweep": "SWEEP=1 N=150 vitest run tests/sweep.test.ts",
+    "qa": "node tools/qa/run.mjs"
   },
   "author": "진우주",
   "license": "UNLICENSED",

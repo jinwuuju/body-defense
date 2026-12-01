@@ -30,6 +30,7 @@ export function initLobby(host: HTMLElement, s: Save, start: () => void): void {
   root = host; save = s; onStart = start;
   root.innerHTML = `<div class='home'></div><div class='lb-panel hidden'></div><div class='lb-reveal hidden'></div>`;
   root.addEventListener('pointerdown', () => unlockAudio());
+  window.addEventListener('keydown', e => { if (e.key === 'Escape' && panel && !busy && !root.classList.contains('hidden')) closePanel(); });
 }
 
 export function showLobby(): void {
@@ -43,7 +44,8 @@ export function hideLobby(): void { root.classList.add('hidden'); panel = ''; re
 
 function curStage(): StageDef { const st = STAGE[save.stage]; return st && st.open ? st : STAGES[0]; }
 function bestWave(id: string): number { return Math.max(save.bestWave[id] || 0, id === 'airway' ? save.best : 0); }
-function chestCount(): number { return Object.values(save.chests).reduce((a, b) => a + b, 0); }
+/** Chests the player can open now (only stages that are open have skins). */
+function chestCount(): number { return STAGES.filter(s => s.open).reduce((a, s) => a + (save.chests[s.id] || 0), 0); }
 function dots(): Record<string, boolean> { return { attend: canAttend(save, dayKey(new Date())), shop: chestCount() > 0, skins: save.newSkins.length > 0 }; }
 
 /** Up to two units walk behind the reporter: the highest-tier ones wearing a skin, or a default pair. */
@@ -54,7 +56,7 @@ function followers(st: StageDef): string[] {
 
 function render(): void {
   const st = curStage(), acc = equippedAcc(save), bw = bestWave(st.id), clears = save.clears[st.id] || 0, d = dots();
-  const r = rankOf(save.xp), prev = RANKS.filter(x => save.xp >= x[0]).pop()![0], k = r.next ? (save.xp - prev) / (r.next - prev) : 1;
+  const r = rankOf(save.xp), prev = (RANKS.filter(x => save.xp >= x[0]).pop() || RANKS[0])[0], k = r.next ? (save.xp - prev) / (r.next - prev) : 1;
   const pos = (w: number): number => 4 + (Math.max(0, Math.min(20, w)) / 20) * 82; // % from the bottom of the track
   const heroW = Math.min(window.innerHeight < 560 ? 13 : 15, clears ? 20 : bw), next = STAGES[STAGES.indexOf(st) + 1];
   const bosses = WAVES.map((w, i) => ({ w: i + 1, id: w.boss })).filter(x => !!x.id);

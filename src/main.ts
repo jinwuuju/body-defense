@@ -117,11 +117,11 @@ function mergeAll(): void {
 function placeCellAct(): void {
   const box = $('#cellact'), c = sim && view.sel >= 0 ? sim.cells[view.sel] : null;
   if (!sim || !c || sim.over) { box.classList.add('hidden'); return; }
-  const u = UNIT[c.id], p = cellCenter(view.sel), below = p.y < 90;
+  // always just under the unit's plate, so it never covers the unit itself
+  const u = UNIT[c.id], p = cellCenter(view.sel);
   box.classList.remove('hidden');
-  box.classList.toggle('below', below);
   box.style.left = (L.ox + p.x) * L.u + 'px';
-  box.style.top = (L.oy + p.y + (below ? 14 : -15)) * L.u + 'px';
+  box.style.top = (L.oy + p.y + 13) * L.u + 'px';
   $('#ca-merge').classList.toggle('hidden', !(c.n === 3 && u.tier < 3));
   setText('ca-sell', '판매 +' + TIER_SELL[u.tier]);
 }

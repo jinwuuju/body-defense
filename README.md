@@ -66,6 +66,7 @@ npm install
 npm run dev      # 로컬 실행
 npm test         # 규칙·데이터·상자·출석·밸런스 테스트
 npm run sweep    # 난이도 측정(봇 150판씩)
+npm run qa       # 실제 플레이 QA(빌드본을 vite preview --port 5199로 띄운 뒤, 헤드리스 크롬 필요)
 npm run build    # 타입 검사 + 빌드(dist)
 ```
 
