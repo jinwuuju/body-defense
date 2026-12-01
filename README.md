@@ -82,6 +82,7 @@ npm run build    # 타입 검사 + 빌드(dist)
 - TypeScript + Canvas 2D + Vite. 이미지·오디오 파일 없이 코드가 픽셀과 효과음을 만든다.
 - `src/core` 순수 시뮬레이션(테스트 대상), `src/data` 유닛·적·웨이브·카드(단계 데이터 틀 `kit.ts`, 1단계 `defs.ts`, 2단계 `stomach.ts`), `src/view` 그리기·타격감·소리, `src/ui` 화면.
 - `main`에 푸시하면 GitHub Actions가 테스트·빌드 후 Pages에 배포한다.
+- 유닛 그림은 `src/view/units.ts`의 글자 격자(21×20) 30종이다. 유닛마다 실루엣·대표색·표정·움직임이 다른 캐릭터로 그리고(코털은 코와 털, 백신은 주사기, 에스컬레이터는 계단), `tests/art.test.ts`가 서로 닮아지는 것을 막는다. 규칙은 [docs/GUIDE.md](docs/GUIDE.md) §1.1.
 - 밸런스는 `src/data/defs.ts`의 `TUNE`과 `tests/diag.test.ts`(봇 진단 출력)로 맞춘다.
 
 ## 출처와 표기

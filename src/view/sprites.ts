@@ -1,7 +1,9 @@
 // Code-drawn pixel sprites (same approach as the reporter RPG: no image files, shared outline rule).
+// Unit art lives in units.ts: one character grid per unit, every unit its own silhouette (docs/GUIDE.md §1.1).
 import { ellipse, hash2, hex, makeCanvas, mix, outline, px, rect, shade, type Ctx } from '../art/pixel';
 import { UNIT, stageOf, type ZoneDef } from '../data/defs';
 import { TIER_LOOK } from './tiers';
+import { HEAD, UH, UNIT_ART, UW, paintUnit } from './units';
 import { COLS, PH, PW, PX0, PY0, ROWS, cellCenter } from '../core/sim';
 import { MAP_H, MAP_W, type Layout } from './layout';
 
@@ -32,239 +34,6 @@ function bean(g: Ctx, cx: number, cy: number, rx: number, ry: number, col: strin
   rect(g, cx - Math.round(rx * 0.5), cy - ry + 2, 2, 1, shade(col, 0.55));
   px(g, cx - Math.round(rx * 0.5) - 1, cy - ry + 3, shade(col, 0.4));
 }
-function eyes(g: Ctx, x: number, y: number, gap = 5): void {
-  rect(g, x, y, 2, 3, EYE); rect(g, x + gap, y, 2, 3, EYE);
-  px(g, x, y, '#ffffff'); px(g, x + gap, y, '#ffffff');
-}
-function face(g: Ctx, y: number, cheek = '#f39a92'): void {
-  eyes(g, 6, y);
-  px(g, 5, y + 3, cheek); px(g, 13, y + 3, cheek); px(g, 9, y + 3, '#c4566a');
-}
-function feet(g: Ctx, col: string): void { rect(g, 6, 17, 2, 1, col); rect(g, 10, 17, 2, 1, col); }
-function paintY(g: Ctx, f: number, col: string, tip: string): void {
-  rect(g, 8, 9, 3, 8, col);
-  for (let i = 0; i < 5; i++) { rect(g, 6 - i, 8 - i, 3, 2, col); rect(g, 10 + i, 8 - i, 3, 2, col); }
-  ellipse(g, 3, 3 - f, 1, 1, tip); ellipse(g, 15, 3 - f, 1, 1, tip);
-  ellipse(g, 9, 10, 3, 3, col);
-  rect(g, 7, 9, 1, 2, EYE); rect(g, 11, 9, 1, 2, EYE); px(g, 9, 12, '#c4566a');
-}
-
-type UnitPaint = (g: Ctx, f: number) => void;
-const UNIT_PAINT: Record<string, UnitPaint> = {
-  hair: (g, f) => {
-    bean(g, 9, 11, 6, 5, '#b98556');
-    for (let i = 0; i < 5; i++) { const s = (i + f) % 2; rect(g, 5 + i * 2, 2 + s, 1, 5 - s, '#5d3b22'); }
-    face(g, 10); feet(g, '#7a5232');
-  },
-  mucus: (g, f) => {
-    ellipse(g, 9, 12, 6, 4, '#9ec44f'); ellipse(g, 9, 11, 6, 4, '#bfe06a'); ellipse(g, 9, 7, 4, 3, '#bfe06a');
-    rect(g, 6, 5, 2, 1, '#eef9c0'); rect(g, 15, 12 + f, 1, 2, '#bfe06a');
-    face(g, 9, '#e59a6a');
-  },
-  cilia: (g, f) => {
-    bean(g, 9, 11, 6, 5, '#f29bb0');
-    for (let i = 0; i < 5; i++) { const x = 5 + i * 2, lean = (i + f) % 2 ? 1 : -1; rect(g, x, 3, 1, 4, '#ffd3de'); px(g, x + lean, 2, '#ffd3de'); }
-    face(g, 10, '#e0607f'); feet(g, '#c96f86');
-  },
-  cough: (g, f) => {
-    bean(g, 8, 10, 6, 6, '#a9d8f0'); eyes(g, 5, 7);
-    rect(g, 7, 11, 3, 2 + f, EYE);
-    rect(g, 15, 8 - f, 3, 1, '#ffffff'); rect(g, 15, 11, 2 + f, 1, '#ffffff'); rect(g, 15, 14 + f, 3, 1, '#e3f4ff');
-    feet(g, '#6fa9c9');
-  },
-  macro: (g, f) => {
-    ellipse(g, 9, 11, 8, 6, '#8a66c4'); ellipse(g, 9, 10, 8, 6, '#b08be0');
-    ellipse(g, 2, 8 + f, 2, 2, '#b08be0'); ellipse(g, 15, 14 - f, 2, 2, '#b08be0');
-    eyes(g, 6, 7); rect(g, 6, 12, 7, 2 + f, '#4a2460'); px(g, 7, 12, '#ffffff'); px(g, 11, 12, '#ffffff');
-  },
-  mask: (g, f) => {
-    bean(g, 9, 10, 6, 6, '#fbe3c0'); eyes(g, 6, 7);
-    rect(g, 4, 10, 11, 5, '#f7fbff'); rect(g, 4, 12, 11, 1, '#c9d6e2'); px(g, 3, 10, '#c9d6e2'); px(g, 15, 10, '#c9d6e2');
-    ellipse(g, 15, 3 - f, 2, 2, '#bfe9ff'); px(g, 14, 2 - f, '#ffffff');
-    feet(g, '#c9a877');
-  },
-  neutro: (g, f) => {
-    bean(g, 9, 10, 6, 6, '#efe6f7'); eyes(g, 6, 7);
-    ellipse(g, 7, 12, 1, 1, '#8a5fc0'); ellipse(g, 9, 13 + f, 1, 1, '#8a5fc0'); ellipse(g, 11, 12, 1, 1, '#8a5fc0');
-    feet(g, '#b9a9cc');
-  },
-  anti: (g, f) => paintY(g, f, '#f2c14e', '#fff0b8'),
-  vax: (g, f) => {
-    rect(g, 9, f, 1, 4, '#c9d2da'); rect(g, 6, 4, 7, 10, '#eaf6ff'); rect(g, 7, 7 + f, 5, 6 - f, '#6cc5f0');
-    rect(g, 8, 14, 3, 2, '#8fa3b5'); rect(g, 6, 16, 7, 1, '#8fa3b5');
-    rect(g, 7, 9, 1, 2, EYE); rect(g, 11, 9, 1, 2, EYE);
-    px(g, 15, 2, '#ffd24a'); px(g, 14, 3, '#ffd24a'); px(g, 16, 3, '#ffd24a'); px(g, 15, 4, '#ffd24a'); px(g, 15, 3, '#fff3b0');
-  },
-  abx: (g, f) => {
-    ellipse(g, 6, 10 - f, 4, 4, '#ef6a6a'); ellipse(g, 12, 10 - f, 4, 4, '#fff6ee');
-    rect(g, 6, 6 - f, 3, 9, '#ef6a6a'); rect(g, 9, 6 - f, 4, 9, '#fff6ee'); rect(g, 4, 7 - f, 3, 1, '#ffb0a8');
-    eyes(g, 6, 9 - f); feet(g, '#b9b0a8');
-  },
-  avx: (g, f) => {
-    const c = '#6c8df0';
-    rect(g, 5, 4 - f, 9, 13, c); rect(g, 4, 5 - f, 11, 11, c); rect(g, 4, 11 - f, 11, 1, shade(c, -0.25)); rect(g, 6, 5 - f, 3, 1, shade(c, 0.5));
-    eyes(g, 6, 7 - f); feet(g, '#4a63b0');
-  },
-  ics: (g, f) => {
-    rect(g, 7, 1, 4, 3, '#c9d2da'); rect(g, 6, 3, 6, 10, '#7fd0c8'); rect(g, 6, 11, 10, 5, '#5fb3ab');
-    rect(g, 7, 6, 1, 2, EYE); rect(g, 10, 6, 1, 2, EYE);
-    px(g, 17, 12 - f, '#ffffff'); px(g, 17, 14 + f, '#ffffff'); px(g, 16, 13, '#dff6f2');
-  },
-  esc: (g, f) => {
-    ellipse(g, 9, 12, 8, 4, '#d9869c'); ellipse(g, 9, 11, 8, 4, '#f6a8bd');
-    for (let x = 2; x <= 16; x += 2) { const up = (x / 2 + f) % 2; rect(g, x, 4 + up, 1, 4 - up, '#ffd9e3'); }
-    ellipse(g, 9, 3, 2, 1, '#c6e37a');
-    face(g, 10, '#e0607f');
-  },
-  memory: (g, f) => {
-    paintY(g, f, '#ffe27a', '#ffffff');
-    px(g, 9, 4, '#7fdcca'); px(g, 8, 5, '#7fdcca'); px(g, 9, 5, '#ffffff'); px(g, 10, 5, '#7fdcca'); px(g, 9, 6, '#7fdcca');
-  },
-  // the shrunken health reporter: home-screen hero
-  reporter: (g, f) => {
-    rect(g, 7, 15, 2, 3 - f, '#34405e'); rect(g, 10, 15, 2, 2 + f, '#34405e');
-    rect(g, 5, 10, 9, 6, '#5b8fd6'); rect(g, 5, 10, 9, 1, '#8fb8f0'); rect(g, 9, 11, 1, 5, '#3f6fb8');
-    rect(g, 6, 12, 2, 2, '#ffffff'); px(g, 6, 12, '#e0475a');
-    rect(g, 13, 10 - f, 5, 6, '#fff6ee'); rect(g, 13, 10 - f, 5, 1, '#e0475a'); rect(g, 14, 12 - f, 3, 1, '#b8aeb8'); rect(g, 14, 14 - f, 2, 1, '#b8aeb8');
-    ellipse(g, 9, 6, 4, 4, '#ffd7b8');
-    rect(g, 5, 2, 9, 3, '#5a3a22'); px(g, 5, 5, '#5a3a22'); px(g, 13, 5, '#5a3a22'); px(g, 8, 2, '#7a5232');
-    eyes(g, 7, 5, 3); px(g, 6, 8, '#f39a92'); px(g, 12, 8, '#f39a92'); px(g, 9, 8, '#c4566a');
-  },
-  guard: (g, f) => {
-    const c = '#6fa6ee';
-    rect(g, 3, 3 - f, 13, 8, c); rect(g, 4, 11 - f, 11, 2, c); rect(g, 5, 13 - f, 9, 1, c); rect(g, 6, 14 - f, 7, 1, c); rect(g, 7, 15 - f, 5, 1, c); rect(g, 8, 16 - f, 3, 1, c);
-    rect(g, 8, 4 - f, 3, 9, '#ffffff'); rect(g, 5, 7 - f, 9, 3, '#ffffff'); rect(g, 4, 4 - f, 2, 1, shade(c, 0.5));
-    rect(g, 7, 8 - f, 1, 2, EYE); rect(g, 11, 8 - f, 1, 2, EYE);
-  },
-
-  // Stage 2: esophagus and stomach. Common: simple beans and drops; legend and mythic: tools, emblems, more parts.
-  saliva: (g, f) => {
-    const c = '#a9dcf5';
-    ellipse(g, 9, 12, 6, 5, shade(c, -0.25)); ellipse(g, 9, 11, 6, 5, c);
-    px(g, 9, 2 + f, c); rect(g, 8, 3 + f, 3, 2, c); rect(g, 7, 5 + f, 5, 2, c);
-    rect(g, 5, 8, 2, 1, '#eaf8ff'); px(g, 5, 9, '#eaf8ff');
-    face(g, 10, '#f39a92'); feet(g, '#6fa9c9');
-    px(g, 16, 5 - f, '#ffffff'); ellipse(g, 16, 9 + f, 1, 1, '#dff3ff');
-  },
-  peri: (g, f) => {
-    const c = '#e98b84', d = shade(c, -0.3);
-    bean(g, 9, 11, 6, 5, c);
-    rect(g, 4, 13 + f, 11, 1, d); rect(g, 5, 15 - f, 9, 1, d);
-    rect(g, 1, 10 - f, 2, 3, c); px(g, 1, 9 - f, shade(c, 0.4)); rect(g, 16, 10 + f, 2, 3, c); px(g, 17, 9 + f, shade(c, 0.4));
-    face(g, 9, '#ffb3a8'); feet(g, '#b85c5c');
-  },
-  gmucus: (g, f) => {
-    const c = '#eef1f8';
-    ellipse(g, 9, 12, 7, 4, '#bcc8dc'); ellipse(g, 9, 11, 7, 4, c); ellipse(g, 9, 8, 5, 3, c);
-    rect(g, 6, 6, 2, 1, '#ffffff'); rect(g, 3, 13, 13, 1, '#d6deec');
-    rect(g, 1, 11 + f, 1, 2, c); px(g, 17, 12 - f, '#d6deec');
-    face(g, 9, '#f3a0a0');
-  },
-  gacid: (g, f) => {
-    rect(g, 7, 1, 5, 1, '#b8c9bd'); rect(g, 7, 2, 5, 3, '#e6f2ea'); rect(g, 8, 2, 1, 3, '#ffffff');
-    ellipse(g, 9, 10, 7, 6, '#d6efdc');
-    ellipse(g, 9, 12, 6, 3, '#8fd14f'); rect(g, 3, 10, 13, 1, '#b5e36e');
-    px(g, 6, 12 - f, '#d8f5a8'); px(g, 12, 11 + f, '#d8f5a8'); px(g, 9, 13 - f, '#e8ffc0');
-    eyes(g, 6, 6); px(g, 9, 9, '#4f7a22'); px(g, 4, 8, '#f39a92'); px(g, 14, 8, '#f39a92');
-    feet(g, '#6f9a52');
-  },
-  iga: (g, f) => {
-    const c = '#62c9b8', tip = '#d9fff6';
-    for (const [x, d] of [[5, 0], [13, f]]) {
-      rect(g, x - 1, 6 - d, 2, 8 + d, c);
-      rect(g, x - 3, 5 - d, 2, 3, c); rect(g, x + 1, 5 - d, 2, 3, c);
-      px(g, x - 3, 4 - d, tip); px(g, x + 2, 4 - d, tip);
-    }
-    rect(g, 4, 14, 11, 2, shade(c, -0.2)); ellipse(g, 9, 12, 3, 3, c);
-    rect(g, 7, 11, 1, 2, EYE); rect(g, 11, 11, 1, 2, EYE); px(g, 9, 14, '#c4566a');
-    feet(g, '#3f9c8c');
-  },
-  habit: (g, f) => {
-    const c = '#9fb7f0';
-    bean(g, 8, 11, 5, 6, c); rect(g, 3, 13, 10, 1, shade(c, -0.25));
-    eyes(g, 5, 9); px(g, 4, 12, '#f39a92'); px(g, 12, 12, '#f39a92'); px(g, 8, 12, '#c4566a');
-    ellipse(g, 15, 6, 3, 3, '#fff6ee'); px(g, 15, 3, '#e0475a'); rect(g, 15, 5 - f, 1, 2, EYE); rect(g, 15, 6, 2 - f, 1, EYE);
-    feet(g, '#6f83c0');
-  },
-  les: (g, f) => {
-    const c = '#d8707c';
-    ellipse(g, 9, 11, 8, 6, shade(c, -0.3)); ellipse(g, 9, 10, 8, 6, c);
-    for (let i = 0; i < 5; i++) rect(g, 3 + i * 3, 13, 1, 2, shade(c, -0.18));
-    ellipse(g, 9, 11, 3, 1 + f, '#5a1e2c'); rect(g, 7, 11, 5, 1, '#8a3444');
-    rect(g, 0, 8 - f, 2, 4, c); rect(g, 0, 6 - f, 3, 2, shade(c, 0.25));
-    rect(g, 17, 8 - f, 2, 4, c); rect(g, 16, 6 - f, 3, 2, shade(c, 0.25));
-    eyes(g, 6, 6); px(g, 5, 9, '#ffb3bd'); px(g, 13, 9, '#ffb3bd');
-    rect(g, 6, 4, 2, 1, shade(c, 0.5));
-    feet(g, '#9a4650');
-  },
-  lympho: (g, f) => {
-    ellipse(g, 9, 11, 7, 6, '#bfc1f2'); ellipse(g, 9, 10, 7, 6, '#e4e5ff');
-    ellipse(g, 9, 10, 5, 5, '#6d63c9'); px(g, 7, 7, '#8f86e6'); px(g, 12, 13, '#5a51ad');
-    for (const [x, d] of [[6, 0], [9, f], [12, 0]]) { rect(g, x, 2 + d, 1, 3 - d, '#c9c4ff'); px(g, x - 1, 1 + d, '#c9c4ff'); px(g, x + 1, 1 + d, '#c9c4ff'); }
-    rect(g, 6, 8, 2, 3, '#ffffff'); rect(g, 11, 8, 2, 3, '#ffffff'); rect(g, 7, 9, 1, 2, EYE); rect(g, 11, 9, 1, 2, EYE);
-    px(g, 9, 12, '#ffb3c6');
-    feet(g, '#8f86c9');
-  },
-  screen: (g, f) => {
-    rect(g, 3, 3, 11, 14, '#8a6a4a'); rect(g, 4, 4, 9, 12, '#fff6ee');
-    rect(g, 6, 2, 5, 2, '#c9d2da'); rect(g, 7, 1, 3, 1, '#c9d2da');
-    rect(g, 7, 6, 1, 2, EYE); rect(g, 10, 6, 1, 2, EYE); px(g, 6, 8, '#f39a92'); px(g, 11, 8, '#f39a92'); px(g, 8, 9, '#c4566a'); px(g, 9, 9, '#c4566a');
-    px(g, 5, 11, '#4fbf7a'); rect(g, 7, 11, 4, 1, '#c9bfb4'); px(g, 5, 13, '#4fbf7a'); rect(g, 7, 13, 3, 1, '#c9bfb4');
-    ellipse(g, 15, 9 + f, 3, 3, '#5d7a96'); ellipse(g, 15, 9 + f, 2, 2, '#cfeeff'); px(g, 14, 8 + f, '#ffffff'); rect(g, 17, 12 + f, 2, 3, '#8a6a4a');
-  },
-  erad: (g, f) => {
-    ellipse(g, 6, 10 - f, 4, 4, '#4fbf7a'); ellipse(g, 12, 10 - f, 4, 4, '#fff6ee');
-    rect(g, 6, 6 - f, 3, 9, '#4fbf7a'); rect(g, 9, 6 - f, 4, 9, '#fff6ee'); rect(g, 4, 7 - f, 3, 1, '#a8ecc0');
-    eyes(g, 6, 9 - f); px(g, 9, 13 - f, '#c4566a');
-    ellipse(g, 2, 4 + f, 2, 2, '#ffd27a'); rect(g, 1, 4 + f, 3, 1, '#d9a23a');
-    ellipse(g, 16, 3 - f, 2, 2, '#8fb0ff'); rect(g, 15, 3 - f, 3, 1, '#5f80d6');
-    feet(g, '#b9b0a8');
-  },
-  ppi: (g, f) => {
-    const c = '#7d8cf0';
-    rect(g, 4, 3, 11, 9, c); rect(g, 5, 12, 9, 2, c); rect(g, 6, 14, 7, 1, c); rect(g, 8, 15, 3, 1, c);
-    rect(g, 4, 3, 11, 1, shade(c, 0.4)); rect(g, 4, 10, 11, 1, shade(c, -0.25));
-    rect(g, 7, 6, 1, 2, EYE); rect(g, 11, 6, 1, 2, EYE); px(g, 6, 8, '#ffb3c6'); px(g, 12, 8, '#ffb3c6');
-    rect(g, 8, 11, 3, 3, '#ffe27a'); px(g, 8, 10, '#ffe27a'); px(g, 10, 10, '#ffe27a'); px(g, 9, 12, '#7a5a18');
-    px(g, 17, 5 + f, '#9bd35a'); px(g, 18, 7 + f, '#9bd35a'); px(g, 17, 9 - f, '#ff8a8a');
-  },
-  endo: (g, f) => {
-    for (let i = 0; i < 6; i++) rect(g, 5 + ((i + f) % 2), 12 + i, 3, 1, '#3e4460');
-    ellipse(g, 9, 8, 6, 5, '#4f5677'); ellipse(g, 9, 7, 6, 4, '#7880a8'); rect(g, 6, 4, 3, 1, '#aab2d8');
-    rect(g, 6, 6, 2, 3, '#ffffff'); rect(g, 10, 6, 2, 3, '#ffffff'); rect(g, 7, 7, 1, 2, EYE); rect(g, 11, 7, 1, 2, EYE);
-    px(g, 9, 10, '#ffb3c6');
-    rect(g, 15, 6, 2, 4, '#3e4460'); rect(g, 16, 7, 1, 2, '#bff3ff');
-    px(g, 18, 7 + f, '#ffffff'); if (f) { px(g, 18, 5, '#fff3b0'); px(g, 18, 10, '#fff3b0'); }
-  },
-  antireflux: (g, f) => {
-    const c = '#f0a0a8';
-    rect(g, 5, 2, 9, 14, shade(c, -0.25)); rect(g, 5, 2, 8, 14, c); ellipse(g, 9, 2, 4, 1, shade(c, 0.3));
-    for (let y = 4; y < 15; y += 3) { const o = (Math.floor(y / 3) + f) % 2; rect(g, 6 + o, y, 6, 1, shade(c, 0.35)); }
-    rect(g, 3, 12, 13, 3, '#d8707c'); rect(g, 3, 12, 13, 1, '#ffd0d6');
-    eyes(g, 6, 6); px(g, 5, 9, '#ff8fa0'); px(g, 13, 9, '#ff8fa0'); px(g, 9, 9, '#c4566a');
-    ellipse(g, 17, 5 - f, 2, 2, '#bfe6ff'); px(g, 17, 2 - f, '#bfe6ff'); px(g, 16, 4 - f, '#ffffff');
-    ellipse(g, 1, 9 + f, 1, 1, '#bfe6ff');
-    feet(g, '#b85c66');
-  },
-  mucwall: (g, f) => {
-    ellipse(g, 9, 9, 8, 8, '#cfd8ea'); ellipse(g, 9, 8, 8, 7, '#eef3fb'); ellipse(g, 9, 8, 6, 5, '#f8fbff');
-    rect(g, 2, 11, 15, 1, '#c9d6ea'); rect(g, 3, 13, 13, 1, '#c9d6ea');
-    rect(g, 9, 5, 1, 3, '#62c9b8'); px(g, 8, 4, '#62c9b8'); px(g, 10, 4, '#62c9b8'); px(g, 7, 3, '#62c9b8'); px(g, 11, 3, '#62c9b8');
-    eyes(g, 5, 7, 7); px(g, 9, 10, '#c4566a'); px(g, 4, 10, '#f39a92'); px(g, 14, 10, '#f39a92');
-    px(g, 18, 2 + f * 2, '#9bd35a'); px(g, 17, 3 + f * 2, '#9bd35a');
-    feet(g, '#9aa8c4');
-  },
-  hpguard: (g, f) => {
-    const c = '#5fc28a';
-    ellipse(g, 9, 9, 8, 8, shade(c, -0.3)); ellipse(g, 9, 8, 8, 7, c); ellipse(g, 9, 7, 6, 5, shade(c, 0.35));
-    for (const [x, y] of [[6, 6], [7, 5], [8, 6], [9, 7], [10, 6], [11, 5], [12, 6]]) px(g, x, y, '#b07a3a');
-    px(g, 5, 5, '#8a5a24'); px(g, 5, 7, '#8a5a24');
-    for (let i = 0; i < 7; i++) px(g, 6 + i, 3 + i, '#e0475a');
-    rect(g, 6, 10, 1, 2, EYE); rect(g, 12, 10, 1, 2, EYE); px(g, 9, 13, '#c4566a');
-    rect(g, 4, 15, 3, 2 + f, '#e0475a'); rect(g, 12, 15, 3, 3 - f, '#e0475a');
-  },
-};
-
 function evil(g: Ctx, c: number, y: number, d: number, s = 2): void {
   rect(g, c - d - s + 1, y, s, s + 1, EYE); rect(g, c + d, y, s, s + 1, EYE);
   px(g, c - d - s + 1, y, '#ffffff'); px(g, c + d + s - 1, y, '#ffffff');
@@ -404,19 +173,18 @@ const ENEMY_PAINT: Record<string, EnemyPaint> = {
 };
 
 /** Ids that have their own pixel art (for tests: every unit and enemy must). */
-export function painted(): { units: string[]; enemies: string[] } { return { units: Object.keys(UNIT_PAINT), enemies: Object.keys(ENEMY_PAINT) }; }
+export function painted(): { units: string[]; enemies: string[] } { return { units: Object.keys(UNIT_ART), enemies: Object.keys(ENEMY_PAINT) }; }
 
 const cache = new Map<string, HTMLCanvasElement>();
-export const US = 20;
-/** Feet line of every unit sprite, from the canvas top. Draw a unit at (-floor(width / 2), -UNIT_FEET) from its feet. */
-export const UNIT_FEET = 20;
+/** Feet line of every unit sprite, from the canvas top (2px margin for the outline and the tier rim). Draw a unit at (-floor(width / 2), -UNIT_FEET) from its feet. */
+export const UNIT_FEET = UH + 2;
 const WING = 8;
 
 /** Mythic wings, painted on their own layer behind the body (frame 0 up, frame 1 down). */
 function wings(g: Ctx, f: number): void {
   const lift = f ? 1 : -1;
   for (const d of [-1, 1]) {
-    const cx = 9 + d * 10, cy = 6 + lift;
+    const cx = 10 + d * 11, cy = 7 + lift;
     ellipse(g, cx, cy + 1, 5, 3, '#f2a6c2');
     ellipse(g, cx, cy, 5, 3, '#fbd3e2');
     ellipse(g, cx + d, cy - 1, 3, 2, '#fff4f8');
@@ -425,13 +193,8 @@ function wings(g: Ctx, f: number): void {
   }
 }
 
-/** Where a skin accessory sits on each unit: top centre of the head in paint coordinates, and how it moves with the frame. */
-export const HEAD: Record<string, [number, number, number]> = {
-  hair: [9, 2, 0], mucus: [9, 4, 0], cilia: [9, 2, 0], cough: [8, 4, 0], macro: [9, 4, 0], mask: [9, 4, 0], neutro: [9, 4, 0],
-  anti: [9, 7, 0], vax: [9, 4, 0], abx: [9, 6, -1], avx: [9, 4, -1], ics: [8, 1, 0], esc: [9, 3, 0], memory: [9, 7, 0], guard: [9, 3, -1],
-  saliva: [9, 2, 1], peri: [9, 6, 0], gmucus: [9, 5, 0], gacid: [9, 1, 0], iga: [9, 9, 0], habit: [8, 5, 0], les: [9, 4, 0], lympho: [9, 2, 0],
-  screen: [8, 1, 0], erad: [9, 6, -1], ppi: [9, 3, 0], endo: [9, 3, 0], antireflux: [9, 1, 0], mucwall: [9, 1, 0], hpguard: [9, 1, 0],
-};
+/** Where a skin accessory sits on each unit (kept next to the art in units.ts). */
+export { HEAD };
 const SKIN_TOP = 8;
 
 type AccPaint = (g: Ctx, x: number, y: number, f: number) => void;
@@ -521,13 +284,13 @@ export function unitSprite(id: string, f: number, acc = ''): HTMLCanvasElement {
   let c = cache.get(key);
   if (!c) {
     const T = TIER_LOOK[UNIT[id] ? UNIT[id].tier : 0], wx = T.wings ? WING : 0, top = acc && ACC_PAINT[acc] ? SKIN_TOP : 0;
-    const w = US + 3 + 2 * wx, h = US + 3 + top;
+    const w = UW + 4 + 2 * wx, h = UH + 4 + top;
     const m = makeCanvas(w, h);
     if (T.wings) { const wl = makeCanvas(w, h); wl.g.translate(2 + wx, 2 + top); wings(wl.g, f); softOutline(wl.c); m.g.drawImage(wl.c, 0, 0); }
     const b = makeCanvas(w, h);
     b.g.translate(2 + wx, 2 + top);
-    (UNIT_PAINT[id] || UNIT_PAINT.hair)(b.g, f);
-    if (top) { const hd = HEAD[id] || [9, 4, 0]; ACC_PAINT[acc](b.g, hd[0], hd[1] + f * hd[2], f); }
+    paintUnit(b.g, id, f);
+    if (top) { const hd = HEAD[id] || [10, 4, 0]; ACC_PAINT[acc](b.g, hd[0], hd[1] + f * hd[2], f); }
     softOutline(b.c);
     m.g.drawImage(b.c, 0, 0);
     if (T.rim) outline(m.c, T.rim);

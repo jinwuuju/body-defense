@@ -481,7 +481,7 @@ function drawCells(g: Ctx, sim: Sim, v: View, dt: number): void {
       drawUnit(g, c.id, f, p.x + off[k][0] + ix, p.y + 9 + off[k][1] + iy - hover + dropY, S * sx * (1 + 0.2 * q), S * sy * (1 - 0.2 * q), z >= 2 ? q * 0.55 : 0, shine, v.skins[c.id] || '');
       g.globalAlpha = 1;
     }
-    if (!faded) { orbs(g, z, p.x, body, tt, true); if (T.halo) halo(g, z, p.x, p.y + 9 - 19 * T.scale - hover - 1 + dropY, tt); }
+    if (!faded) { orbs(g, z, p.x, body, tt, true); if (T.halo) halo(g, z, p.x, p.y + 9 - 21 * T.scale - hover - 1 + dropY, tt); }
     if (dt > 0 && T.ambient > 0 && v.parts.length < 260 && Math.random() < T.ambient * dt) {
       const a = Math.random() * TAU, r = 4 + Math.random() * 6;
       v.parts.push({ x: p.x + Math.cos(a) * r, y: p.y + 6 + Math.sin(a) * 2, vx: (Math.random() - 0.5) * 6, vy: -14 - Math.random() * 16, life: 0.9, max: 0.9, col: z >= 4 ? hue(v.t * 80 + Math.random() * 120) : Math.random() < 0.4 ? '#ffffff' : col, size: z >= 4 && Math.random() < 0.3 ? 2 : 1, grav: -6, line: false });

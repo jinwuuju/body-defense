@@ -9,7 +9,9 @@ const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/M
 const [W, H, DPR] = (process.env.QA_SIZE || '393x852x3').split('x').map(Number), port = 9334, secs = Number(process.env.QA_SECS || 170);
 const play = fs.readFileSync(new URL('./play.js', import.meta.url), 'utf8').replace('__T__', String(secs * 1000)).replace('__HELP__', process.env.QA_HELP ? 'true' : 'false');
 const dir = fs.mkdtempSync('/tmp/bd-qa-');
-const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=' + port, '--user-data-dir=' + dir, '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
+const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=' + port, '--user-data-dir=' + dir, '--no-first-run', '--no-default-browser-check',
+  // keep frames coming when the QA is started from a background shell or the display is asleep
+  '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', 'about:blank'], { stdio: 'ignore' });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let list = [];
 for (let i = 0; i < 80 && !list.some(t => t.type === 'page'); i++) { try { list = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json(); } catch { await sleep(250); } }
