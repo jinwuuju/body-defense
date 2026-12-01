@@ -247,7 +247,8 @@ function supply(sim: Sim, boss: string): void {
 }
 function lose(sim: Sim, why: string): void { sim.over = 1; sim.overWhy = why; sim.events.push({ t: 'over', win: false, why }); }
 
-function die(sim: Sim, e: Enemy): void {
+/** big: the killing blow was at least three times the health left (an overkill the view celebrates). */
+function die(sim: Sim, e: Enemy, big = false): void {
   sim.gold += Math.max(1, Math.round(e.def.gold * TUNE.gold)); sim.kills++; sim.combo++; sim.comboT = 1.4;
   if (sim.combo > sim.bestCombo) sim.bestCombo = sim.combo;
   if (e.def.boss) {
@@ -256,7 +257,7 @@ function die(sim: Sim, e: Enemy): void {
     if (c && e.def.id === c.boss) sim.complication = sim.waveT > c.limit ? 1 : -1;
   }
   if (e.def.elite) sim.coins += 1; // elites (dust storm, resistant bacteria, wrong-answer monsters) pay a gacha coin
-  sim.events.push({ t: 'kill', uid: e.uid, x: e.x, y: e.y, id: e.def.id, kind: e.def.kind, gold: e.def.gold, boss: e.def.boss, elite: e.def.elite, combo: sim.combo, cardId: e.cardId, r: e.def.r });
+  sim.events.push({ t: 'kill', uid: e.uid, x: e.x, y: e.y, id: e.def.id, kind: e.def.kind, gold: e.def.gold, boss: e.def.boss, elite: e.def.elite, combo: sim.combo, cardId: e.cardId, r: e.def.r, big });
 }
 function hurt(sim: Sim, e: Enemy, raw: number, u: UnitDef | null, m: number, crit: boolean, ctx: Ctx, src = u ? u.id : ''): void {
   if (e.hp <= 0) return;
@@ -267,11 +268,12 @@ function hurt(sim: Sim, e: Enemy, raw: number, u: UnitDef | null, m: number, cri
   if (crit) d *= 2;
   d = Math.max(1, Math.round(d));
   let dealt = Math.min(d, e.hp);
+  const hp0 = e.hp;
   e.hp -= d; e.flash = 0.09;
   sim.events.push({ t: 'hit', uid: e.uid, x: e.x, y: e.y, d, eff: m >= 1.5 ? 2 : 1, crit, boss: e.def.boss, z: u ? u.tier : 3 });
   if (u && u.execute > 0 && !e.def.boss && !e.def.elite && e.hp > 0 && e.hp / e.max < u.execute) { dealt += e.hp; e.hp = 0; sim.events.push({ t: 'eat', x: e.x, y: e.y }); }
   if (src) { sim.dmgBy[src] = (sim.dmgBy[src] || 0) + dealt; sim.dmgTotal += dealt; }
-  if (e.hp <= 0) die(sim, e);
+  if (e.hp <= 0) die(sim, e, d >= hp0 * 3);
 }
 function strike(sim: Sim, u: UnitDef, e: Enemy, raw: number, ctx: Ctx): void {
   const m = mul(u, e);

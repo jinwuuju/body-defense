@@ -447,7 +447,7 @@ function hud(s: Sim, now: number): void {
   $('#gdw').classList.toggle('bump', view.goldBump > 0);
   if (s.coins > lastCoins) coinBumpUntil = now + 320;
   lastCoins = s.coins;
-  $('#cnw').classList.toggle('bump', now < coinBumpUntil);
+  $('#cnw').classList.toggle('bump', now < coinBumpUntil || view.coinBump > 0);
   const nm = s.cells.filter(c => !!c && c.n === 3 && UNIT[c.id].tier < 3).length;
   $('#b-mrg').classList.toggle('hot', nm > 0);
   $('#mrgn').classList.toggle('hidden', nm === 0);
@@ -462,6 +462,17 @@ function hud(s: Sim, now: number): void {
   setText('spd', '×' + speed);
   $('#snd').classList.toggle('on', !save.muted);
   $('#pau').classList.toggle('on', userPaused);
+}
+
+/** Where the gold and coin counters sit, in board space: coins from kills fly there. */
+function hudTargets(): void {
+  const c = canvas.getBoundingClientRect();
+  const at = (sel: string): { x: number; y: number } | null => {
+    const el = document.querySelector(sel), r = el ? el.getBoundingClientRect() : null;
+    if (!r || !r.width || !c.width) return null;
+    return { x: ((r.left + r.width / 2 - c.left) / c.width) * L.vw - L.ox, y: ((r.top + r.height / 2 - c.top) / c.height) * L.vh - L.oy };
+  };
+  view.goldAt = at('#gdw .dot'); view.coinAt = at('#cnw .dot');
 }
 
 function startRun(): void {
@@ -506,7 +517,7 @@ function frame(now: number): void {
     if (mythDirty) { mythDirty = false; updateMyth(s); }
     hud(s, now);
     slowT += real;
-    if (slowT > 0.25) { slowT = 0; coach(s); tips(s); updateMyth(s); if (view.sel >= 0) refreshSel(); }
+    if (slowT > 0.25) { slowT = 0; coach(s); tips(s); updateMyth(s); hudTargets(); if (view.sel >= 0) refreshSel(); }
   }
   if (now > tickUntil) {
     const el = $('#ticker'), n = tickQ.shift();

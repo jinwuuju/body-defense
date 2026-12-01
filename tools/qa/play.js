@@ -1,7 +1,7 @@
 // Page-side QA player: taps real buttons and the canvas like a (random) player and records errors and broken states.
 new Promise(res => {
   const T = __T__, FF = 3, HELP = __HELP__; // HELP: extra gold, coins and boss damage so runs reach the end screens
-  const Q = window.__qa = { errs: [], viol: [], runs: [], acts: {}, frames: 0, maxFrame: 0, modals: {}, slow: 0 };
+  const Q = window.__qa = { errs: [], viol: [], runs: [], acts: {}, frames: 0, maxFrame: 0, modals: {}, slow: 0, peak: { parts: 0, shards: 0, loot: 0, floats: 0 } };
   window.addEventListener('error', e => Q.errs.push('err ' + e.message + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno));
   window.addEventListener('unhandledrejection', e => Q.errs.push('rej ' + String(e.reason)));
   const oe = console.error; console.error = (...a) => { Q.errs.push('console ' + a.join(' ').slice(0, 200)); oe.apply(console, a); };
@@ -20,8 +20,10 @@ new Promise(res => {
     if (s && !lob.classList.contains('hidden')) Q.viol.push('lobby visible during run');
     if (!s && lob.classList.contains('hidden') && !$('.veil')) Q.viol.push('no lobby and no run');
     if (s) {
-      if (v.parts.length > 420 || v.fx.length > 220 || v.rings.length > 90 || v.ghosts.length > 40) Q.viol.push('fx over cap');
-      if (v.bubbles.size > 60 || v.recoil.size > 300) Q.viol.push('maps grow');
+      if (v.parts.length > 420 || v.fx.length > 220 || v.rings.length > 90 || v.ghosts.length > 40 || v.shards.length > 90 || v.loot.length > 60 || v.decals.length > 40) Q.viol.push('fx over cap');
+      if (v.bubbles.size > 60 || v.recoil.size > 300 || v.trail.size > s.enemies.length + 60) Q.viol.push('maps grow');
+      if (s.enemies.length && v.goldAt === null && v.t > 2) Q.viol.push('no coin target');
+      for (const k of ['parts', 'shards', 'loot', 'floats']) Q.peak[k] = Math.max(Q.peak[k], v[k].length);
       if (v.floats.length > 300) Q.viol.push('floats ' + v.floats.length);
       if (s.wave > 0 && !s.over && $('#myth').classList.contains('hidden')) Q.viol.push('myth bar hidden in run');
       if (!$('#gacha').classList.contains('hidden') && s.over) Q.viol.push('gacha open after end');
@@ -123,7 +125,7 @@ new Promise(res => {
       if (fstep % 30 === 0) check();
     } catch (e) { Q.errs.push('loop ' + e.message); }
     if (now - t0 < T) requestAnimationFrame(loop);
-    else res(JSON.stringify({ errs: [...new Set(Q.errs)].slice(0, 20), viol: [...new Set(Q.viol)].slice(0, 20), runs: Q.runs, frames: Q.frames, maxFrame: Math.round(Q.maxFrame), slowFrames: Q.slow, acts: Q.acts, modals: Q.modals, save: { money: __bd.save.money, chests: __bd.save.chests, skins: Object.keys(__bd.save.skins).length, equip: Object.keys(__bd.save.equip).length, xp: __bd.save.xp, bestWave: __bd.save.bestWave, clears: __bd.save.clears, attend: __bd.save.attendCount, tips: __bd.save.tips } }));
+    else res(JSON.stringify({ errs: [...new Set(Q.errs)].slice(0, 20), viol: [...new Set(Q.viol)].slice(0, 20), runs: Q.runs, frames: Q.frames, maxFrame: Math.round(Q.maxFrame), slowFrames: Q.slow, peak: Q.peak, acts: Q.acts, modals: Q.modals, save: { money: __bd.save.money, chests: __bd.save.chests, skins: Object.keys(__bd.save.skins).length, equip: Object.keys(__bd.save.equip).length, xp: __bd.save.xp, bestWave: __bd.save.bestWave, clears: __bd.save.clears, attend: __bd.save.attendCount, tips: __bd.save.tips } }));
   };
   requestAnimationFrame(loop);
 })

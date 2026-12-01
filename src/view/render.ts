@@ -1,5 +1,5 @@
 // Canvas renderer and game feel: tier looks, per-unit attack effects, hit flash, hit-stop, shake, numbers, particles, cut-ins.
-import { pixelText, textWidth, type Ctx } from '../art/pixel';
+import { mix, pixelText, textWidth, type Ctx } from '../art/pixel';
 import { ALL_RECIPES, ENEMY, QUIPS, TIER_COLOR, TIER_NAME, UNIT, stageOf, type Kind } from '../data/defs';
 import { COLS, LOOP, PX0, PX1, PY0, PY1, ROWS, capOf, cellCenter, pathPos, type Ev, type Sim } from '../core/sim';
 import { MAP_H, MAP_W, type Layout } from './layout';
@@ -8,7 +8,12 @@ import { TIER_LOOK, auraBack, glow, halo, hue, orbs, plate, rays, sparkle } from
 import { buzz, sfx } from './audio';
 
 interface Part { x: number; y: number; vx: number; vy: number; life: number; max: number; col: string; size: number; grav: number; line: boolean; }
-interface Float { x: number; y: number; vy: number; life: number; max: number; txt: string; col: string; size: number; kr: boolean; }
+/** pop: how much bigger a number starts before it settles (strong hits pop, chip damage does not). */
+interface Float { x: number; y: number; vy: number; life: number; max: number; txt: string; col: string; size: number; kr: boolean; pop: number; }
+/** A piece of a broken enemy: a rectangle of its own sprite that spins away and falls. */
+interface Shard { spr: HTMLCanvasElement; sx: number; sy: number; sw: number; sh: number; x: number; y: number; vx: number; vy: number; rot: number; vr: number; life: number; max: number; }
+/** A coin from a kill: it pops up, then flies into the gold counter (gem: a gacha coin into the coin counter). */
+interface Loot { x: number; y: number; vx: number; vy: number; t: number; gem: boolean; done: boolean; }
 /** z is the tier of the unit that made the effect: it scales the landing. */
 interface Fx { k: string; x0: number; y0: number; x1: number; y1: number; t: number; d: number; col: string; n: number; z: number; }
 interface Ring { x: number; y: number; r0: number; r1: number; life: number; max: number; col: string; w: number; }
@@ -27,6 +32,13 @@ export interface View {
   drag: { from: number; x: number; y: number; to: number } | null;
   /** Equipped skin accessory per unit id. */
   skins: Record<string, string>;
+  shards: Shard[]; loot: Loot[];
+  /** health bars: the lagging chunk that shows the damage just dealt, per enemy and for the boss */
+  trail: Map<number, number>; bossTrail: number;
+  /** kills in the last moment (multi-kill pop), recent kill heat (lighter effects when many die at once), counter bumps */
+  multi: { n: number; last: number; x: number; y: number }; heat: number; coinBump: number;
+  /** where the gold and coin counters sit, in board space (set by the HUD); coins fly there */
+  goldAt: { x: number; y: number } | null; coinAt: { x: number; y: number } | null;
 }
 
 export function newView(stage = 'airway'): View {
@@ -35,6 +47,7 @@ export function newView(stage = 'airway'): View {
     t: 0, shake: 0, stop: 0, slow: 0, flash: 0, flashCol: '#ffffff', parts: [], floats: [], fx: [], rings: [], ghosts: [], decals: [], motes: [],
     kick: grid(), kdx: grid(), kdy: grid(), pop: new Array<number>(COLS * ROWS).fill(0), drop: new Array<number>(COLS * ROWS).fill(0), lastStop: -9,
     recoil: new Map(), bubbles: new Map(), sel: -1, zone: 0, stage, scene: null, sceneKey: '', goldBump: 0, intro: null, comboPop: 0, drag: null, skins: {},
+    shards: [], loot: [], trail: new Map(), bossTrail: 1, multi: { n: 0, last: -9, x: 0, y: 0 }, heat: 0, coinBump: 0, goldAt: null, coinAt: null,
   };
 }
 const KIND_COL: Record<string, string> = { dust: '#a8998a', pm: '#6d6875', pollen: '#f2cf4a', smoke: '#b3b3be', cold: '#7fcf7a', flu: '#e0607f', bact: '#58b8c8', resist: '#9a7ae0', asthma: '#e8615a', wrong: '#f7f0de',
@@ -43,6 +56,14 @@ const FONT = 'px system-ui, -apple-system, sans-serif';
 const TAU = Math.PI * 2;
 /** Melee units lunge at the target; everything else recoils. */
 const LUNGE: Record<string, number> = { hair: 3.5, cilia: 3, macro: 4, les: 3.5 };
+/** Kill sound layer by kind: 0 virus pop, 1 bacteria squish, 2 grain crumble, 3 liquid splash, 4 puff, 5 paper. */
+const KIND_SND: Record<string, number> = { cold: 0, flu: 0, bact: 1, resist: 1, germ: 1, hp: 1, hpres: 1, dust: 2, pm: 2, pollen: 2, salt: 2, food: 2, acid: 3, smoke: 4, nsaid: 4, wrong: 5 };
+/** Kinds that do not break into pieces (they splash or blow away) and kinds that leave no stain. */
+const NO_SHARD = ['smoke', 'acid'], NO_SPLAT = ['smoke', 'nsaid', 'wrong'];
+const SHARD_CAP = 90, LOOT_CAP = 60, MULTI_GAP = 0.22;
+/** Combo counts that get a pop, and the colour of a streak: it climbs the tier colours as the combo grows. */
+const MILESTONES = [10, 20, 30, 50, 75, 100];
+function comboCol(c: number): string { return c >= 100 ? 'hsl(330,100%,72%)' : c >= 50 ? TIER_COLOR[4] : c >= 30 ? TIER_COLOR[3] : c >= 20 ? TIER_COLOR[2] : c >= 10 ? TIER_COLOR[1] : '#7fdcca'; }
 /** Idle effect of support units (no attack): a pulse ring, or particles drifting up from the unit. */
 const SUPPORT_FX: Record<string, { per: number; pulse: string; n: number; dx: number; col: string }> = {
   mask: { per: 2.6, pulse: '', n: 2, dx: 4, col: '#bfe9ff' },
@@ -65,20 +86,39 @@ function burst(v: View, x: number, y: number, n: number, col: string, speed: num
   }
 }
 
-function coins(v: View, x: number, y: number, n: number): void {
-  for (let i = 0; i < n && v.parts.length < PART_CAP; i++) {
-    const life = 0.5 + Math.random() * 0.3;
-    v.parts.push({ x, y, vx: (Math.random() - 0.5) * 50, vy: -70 - Math.random() * 50, life, max: life, col: i % 2 ? '#f1cf8b' : '#ffe9a8', size: 2, grav: 260, line: false });
+/** Coins pop out of a kill, bounce up and fly into the counter one after another. */
+function loot(v: View, x: number, y: number, n: number, gem = false): void {
+  for (let i = 0; i < n && v.loot.length < LOOT_CAP; i++) v.loot.push({ x, y, vx: (Math.random() - 0.5) * 70, vy: -70 - Math.random() * 50, t: -i * 0.035, gem, done: false });
+}
+
+/** The enemy breaks into pieces of its own sprite, so every enemy breaks in its own colours. Bosses break into more. */
+function shatter(v: View, ev: Ev): void {
+  if (NO_SHARD.includes(ev.kind)) return;
+  const spr = enemySprite(ev.id, ev.r, 0), w = spr.width, h = spr.height, n = ev.boss ? 4 : ev.elite ? 3 : 2;
+  const cw = Math.ceil(w / n), ch = Math.ceil(h / n), sp = (ev.big ? 100 : 62) * (ev.boss ? 1.4 : 1), life = ev.boss ? 0.8 : 0.5;
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    const sw = Math.min(cw, w - i * cw), sh = Math.min(ch, h - j * ch);
+    if (v.shards.length >= SHARD_CAP) return;
+    if (sw <= 0 || sh <= 0) continue;
+    const ox = (i + 0.5) * cw - w / 2, oy = (j + 0.5) * ch - h / 2, a = Math.atan2(oy, ox) + (Math.random() - 0.5) * 0.7, s = sp * (0.6 + Math.random() * 0.6);
+    v.shards.push({ spr, sx: i * cw, sy: j * ch, sw, sh, x: ev.x + ox, y: ev.y + oy, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 45, rot: 0, vr: (Math.random() - 0.5) * 16, life, max: life });
   }
-  v.goldBump = 0.25;
 }
 
-function text(v: View, x: number, y: number, txt: string, col: string, size: number): void {
-  v.floats.push({ x, y, vy: -18, life: 0.9, max: 0.9, txt, col, size, kr: true });
+/** Several kills inside a fraction of a second become one pop: a ring, a count and a chord. */
+function multiPop(v: View, x: number, y: number, n: number): void {
+  const col = n >= 8 ? TIER_COLOR[4] : n >= 5 ? TIER_COLOR[3] : '#ffe066';
+  ring(v, x, y, 2, 14 + n * 2, 0.3, col, 1.5);
+  v.floats.push({ x, y: y - 14, vy: -14, life: 0.8, max: 0.8, txt: n + '킬!', col, size: 7 + Math.min(4, n - 3), kr: true, pop: 0.5 });
+  sfx('multi', n);
 }
 
-function num(v: View, x: number, y: number, n: number, col: string, size: number): void {
-  v.floats.push({ x, y, vy: -30, life: 0.6, max: 0.6, txt: String(n), col, size, kr: false });
+function text(v: View, x: number, y: number, txt: string, col: string, size: number, pop = 0): void {
+  v.floats.push({ x, y, vy: -18, life: 0.9, max: 0.9, txt, col, size, kr: true, pop });
+}
+
+function num(v: View, x: number, y: number, n: number, col: string, size: number, pop = 0): void {
+  v.floats.push({ x, y, vy: -30, life: 0.6, max: 0.6, txt: String(n), col, size, kr: false, pop });
 }
 
 function fx(v: View, k: string, x0: number, y0: number, x1: number, y1: number, d: number, col: string, n = 0, delay = 0, z = 0): void {
@@ -254,23 +294,43 @@ export function feed(v: View, ev: Ev): void {
     }
     case 'hit': {
       const z = Math.min(4, ev.z ?? 1), strong = ev.crit || ev.eff === 2;
-      if (strong || v.floats.length < 20) num(v, ev.x + (Math.random() - 0.5) * 8, ev.y - 8, ev.d, ev.crit ? '#ff9f43' : ev.eff === 2 ? '#ffe066' : z >= 4 ? '#ffc8dc' : '#ffffff', ev.crit ? 2 : TIER_LOOK[z].digits);
-      burst(v, ev.x, ev.y, (ev.crit ? 5 : 1) + (z >= 3 ? 1 : 0), ev.eff === 2 ? '#ffe9a8' : z >= 3 ? TIER_COLOR[z] : '#ffffff', 36 + z * 8, 0, ev.crit || z >= 3);
+      // numbers: chip damage up to 20 on screen, strong hits up to 40, crits up to 60, so late waves stay readable
+      if (v.floats.length < (ev.crit ? 60 : strong ? 40 : 20)) num(v, ev.x + (Math.random() - 0.5) * 8, ev.y - 8, ev.d, ev.crit ? '#ff9f43' : ev.eff === 2 ? '#ffe066' : z >= 4 ? '#ffc8dc' : '#ffffff', ev.crit ? 2 : TIER_LOOK[z].digits, ev.crit ? 0.9 : ev.eff === 2 ? 0.5 : z >= 3 ? 0.35 : 0);
+      // hit sparks leave room under the particle cap for kills, which matter more
+      if (v.parts.length < 300) burst(v, ev.x, ev.y, (ev.crit ? 5 : 1) + (z >= 3 ? 1 : 0), ev.eff === 2 ? '#ffe9a8' : z >= 3 ? TIER_COLOR[z] : '#ffffff', 36 + z * 8, 0, ev.crit || z >= 3);
       if (ev.crit) { v.shake = Math.max(v.shake, ev.boss ? 2.2 : 1.3); ring(v, ev.x, ev.y, 1, 8, 0.16, '#ff9f43', 1); sfx('crit'); } else sfx('hit');
       break;
     }
     case 'kill': {
-      v.recoil.delete(ev.uid); v.bubbles.delete(ev.uid);
+      v.recoil.delete(ev.uid); v.bubbles.delete(ev.uid); v.trail.delete(ev.uid);
+      // many kills at once: lighter effects (half the shards, one coin) so the board stays readable
+      v.heat += 1;
+      const busy = v.heat > 7 && !ev.boss && !ev.elite;
       if (v.ghosts.length < 40) v.ghosts.push({ id: ev.id, r: ev.r, x: ev.x, y: ev.y, t: 0 });
       deathFx(v, ev);
+      if (!busy || Math.random() < 0.5) shatter(v, ev);
+      if (!NO_SPLAT.includes(ev.kind) && v.decals.length < 40) v.decals.push({ x: ev.x, y: ev.y + ev.r * 0.4, t: 0, d: 1.2, col: mix(KIND_COL[ev.kind] || '#ffffff', '#22151d', 0.3) });
       ring(v, ev.x, ev.y, 2, ev.boss ? 50 : ev.r + 9, ev.boss ? 0.6 : 0.24, '#ffffff', ev.boss ? 3 : 1);
-      coins(v, ev.x, ev.y, ev.boss ? 16 : ev.elite ? 5 : 1);
+      loot(v, ev.x, ev.y, ev.boss ? 12 : ev.elite ? 5 : busy ? 1 : Math.min(3, 1 + Math.floor(ev.gold / 4)));
+      if (ev.boss) loot(v, ev.x, ev.y, 2, true); else if (ev.elite) loot(v, ev.x, ev.y, 1, true);
+      // overkill: one blow far bigger than the health left gets a white streak burst and a thump
+      if (ev.big && !ev.boss) { burst(v, ev.x, ev.y, 6, '#ffffff', 110, 0, true); ring(v, ev.x, ev.y, 1, ev.r + 14, 0.18, '#fff3c4', 1.5); sfx('thump'); }
+      if (!ev.boss) {
+        const m = v.multi;
+        if (v.t - m.last > MULTI_GAP) { m.n = 0; m.x = 0; m.y = 0; }
+        m.n++; m.x += ev.x; m.y += ev.y; m.last = v.t;
+      }
+      const mi = MILESTONES.indexOf(ev.combo);
+      if (mi >= 0 || (ev.combo > 100 && ev.combo % 50 === 0)) {
+        const lv = mi >= 0 ? mi : MILESTONES.length;
+        text(v, 90, 44, ev.combo + ' 콤보!', comboCol(ev.combo), 8 + Math.min(4, lv), 0.6); sfx('combo', lv); v.comboPop = 0.3;
+      }
       if (ev.boss) {
         v.shake = 9; v.flash = 0.4; v.flashCol = '#ffffff'; v.stop = 0.22; v.slow = 1;
         for (let i = 0; i < 6; i++) fx(v, 'boom', 0, 0, ev.x + (Math.random() - 0.5) * 30, ev.y + (Math.random() - 0.5) * 26, 0.05, KIND_COL[ev.kind] || '#ffffff', 0, 0.08 + i * 0.11);
         text(v, 90, 104, '격파!', '#ffe066', 16); sfx('bossDie'); buzz(120);
-      } else { sfx('kill', ev.combo); if (ev.elite) { v.shake = Math.max(v.shake, 3); v.stop = Math.max(v.stop, 0.05); text(v, ev.x, ev.y - 14, '코인 +1', '#7fdcca', 6); } }
-      if (ev.combo >= 5) v.comboPop = 0.18;
+      } else { sfx('kill', ev.combo); sfx('crunch', KIND_SND[ev.kind] ?? 2); if (ev.elite) { v.shake = Math.max(v.shake, 3); v.stop = Math.max(v.stop, 0.05); text(v, ev.x, ev.y - 14, '코인 +1', '#7fdcca', 6); } }
+      if (ev.combo >= 5) v.comboPop = Math.max(v.comboPop, 0.18);
       break;
     }
     case 'gamble': if (ev.ok && ev.tier >= 3) text(v, 90, 96, TIER_NAME[ev.tier] + ' 획득!', TIER_COLOR[ev.tier], 13); break;
@@ -289,7 +349,7 @@ export function feed(v: View, ev: Ev): void {
       break;
     case 'resist': v.shake = Math.max(v.shake, 4); break;
     case 'zone': v.zone = ev.z; break;
-    case 'clear': text(v, 90, 112, '+' + ev.bonus + ' G', '#f1cf8b', 9); if (ev.coin) text(v, 90, 124, '코인 +' + ev.coin, '#7fdcca', 7); sfx('clear'); break;
+    case 'clear': text(v, 90, 112, '+' + ev.bonus + ' G', '#f1cf8b', 9); if (ev.coin) { text(v, 90, 124, '코인 +' + ev.coin, '#7fdcca', 7); loot(v, 90, 118, ev.coin, true); } sfx('clear'); break;
     case 'upgrade': v.flash = 0.12; v.flashCol = '#7fdcca'; sfx('upgrade'); break;
     case 'sell': case 'move': sfx('click'); break;
     case 'wave': sfx('wave'); break;
@@ -473,6 +533,7 @@ function drawDrag(g: Ctx, sim: Sim, v: View): void {
 }
 
 function drawEnemies(g: Ctx, sim: Sim, v: View, dt: number, minX: number, maxX: number): void {
+  if (v.trail.size > sim.enemies.length + 40) { const live = new Set(sim.enemies.map(e => e.uid)); for (const k of v.trail.keys()) if (!live.has(k)) v.trail.delete(k); }
   for (const d of v.decals) { d.t += dt; g.globalAlpha = 0.5 * Math.max(0, 1 - d.t / d.d); g.fillStyle = d.col; oval(g, d.x, d.y + 2, 5, 2.2); }
   v.decals = v.decals.filter(d => d.t < d.d);
   g.globalAlpha = 1;
@@ -497,6 +558,9 @@ function drawEnemies(g: Ctx, sim: Sim, v: View, dt: number, minX: number, maxX: 
     let rx = 0, ry = 0;
     const rc = v.recoil.get(e.uid);
     if (rc) { rc[2] -= dt; if (rc[2] <= 0) v.recoil.delete(e.uid); else { rx = rc[0] * (rc[2] / 0.12) * 2.6; ry = rc[1] * (rc[2] / 0.12) * 2.6; } }
+    // almost dead: a nervous shiver and a sweat drop say one more hit
+    const low = !e.def.boss && e.hp > 0 && e.hp / e.max < 0.3;
+    if (low) rx += Math.sin(v.t * 38 + e.uid) * 0.5;
     const sq = e.flash > 0 ? 0.82 : 1, born = Math.min(1, e.age / 0.25);
     g.fillStyle = 'rgba(40,16,36,0.26)'; oval(g, e.x, e.y + r + 1, r * 0.9, 2);
     if (e.def.boss) { g.strokeStyle = 'rgba(255,90,106,' + (0.35 + 0.25 * Math.sin(v.t * 5)).toFixed(3) + ')'; g.lineWidth = 1.5; g.beginPath(); g.ellipse(e.x, e.y + r, r * 1.3, 4, 0, 0, TAU); g.stroke(); }
@@ -508,23 +572,27 @@ function drawEnemies(g: Ctx, sim: Sim, v: View, dt: number, minX: number, maxX: 
     g.drawImage(spr, -spr.width / 2, -spr.height / 2);
     g.restore();
     const ex = Math.round(e.x), ey = Math.round(e.y);
+    if (low && Math.sin(v.t * 6 + e.uid) > 0) { g.fillStyle = '#bfe6ff'; g.fillRect(ex + r - 1, ey - r + 1, 1, 2); g.fillStyle = '#ffffff'; g.fillRect(ex + r - 1, ey - r + 1, 1, 1); }
     if (e.slowT > 0) { g.fillStyle = '#bfe06a'; g.fillRect(ex - 2, ey + r + 1, 4, 1); g.fillRect(ex - 1, ey + r + 2, 1, 1); }
     if (e.markT > 0) { g.fillStyle = '#f2c14e'; g.fillRect(ex - 2, ey - r - 8, 1, 1); g.fillRect(ex + 2, ey - r - 8, 1, 1); g.fillRect(ex - 1, ey - r - 7, 3, 1); g.fillRect(ex, ey - r - 6, 1, 2); }
     if (!e.def.boss && e.hp < e.max) {
-      const w = r * 2;
+      // the light chunk lags behind the red bar, so every hit shows how much it took
+      const w = r * 2, f = Math.max(0, e.hp / e.max), t0 = v.trail.get(e.uid) ?? 1, tr = t0 < f ? f : Math.max(f, t0 - dt * 1.4);
+      v.trail.set(e.uid, tr);
       g.fillStyle = '#22151d'; g.fillRect(ex - r - 1, ey - r - 4, w + 2, 3);
-      g.fillStyle = e.def.elite ? '#ffb347' : '#ff6b6b'; g.fillRect(ex - r, ey - r - 3, Math.max(1, Math.round((w * e.hp) / e.max)), 1);
+      g.fillStyle = '#fff1d6'; g.fillRect(ex - r, ey - r - 3, Math.max(1, Math.round(w * tr)), 1);
+      g.fillStyle = e.def.elite ? '#ffb347' : low ? '#ff3b4f' : '#ff6b6b'; g.fillRect(ex - r, ey - r - 3, Math.max(1, Math.round(w * f)), 1);
     }
     if (e.label) label(g, e.x, e.y - r - 6, '오답 ' + e.label, '#ffd0d0', 5);
   }
   for (const gh of v.ghosts) {
     gh.t += dt;
-    const p = Math.min(1, gh.t / 0.16), spr = enemySprite(gh.id, gh.r, 0, true), k = 1 + 0.7 * p;
+    const p = Math.min(1, gh.t / 0.12), spr = enemySprite(gh.id, gh.r, 0, true), k = 1 + 0.45 * p;
     g.globalAlpha = Math.max(0, 1 - p);
     g.drawImage(spr, gh.x - (spr.width * k) / 2, gh.y - (spr.height * k) / 2, spr.width * k, spr.height * k);
   }
   g.globalAlpha = 1;
-  v.ghosts = v.ghosts.filter(gh => gh.t < 0.16);
+  v.ghosts = v.ghosts.filter(gh => gh.t < 0.12);
   for (const [uid, b] of v.bubbles) {
     b.t -= dt;
     const e = b.t > 0 ? sim.enemies.find(x => x.uid === uid) : undefined;
@@ -551,6 +619,9 @@ function hexPath(g: Ctx, x: number, y: number, r: number): void {
 }
 
 function drawFx(g: Ctx, v: View, dt: number): void {
+  v.heat = Math.max(0, v.heat - dt * 5);
+  const mk = v.multi;
+  if (mk.n && v.t - mk.last > MULTI_GAP) { if (mk.n >= 3) multiPop(v, mk.x / mk.n, mk.y / mk.n, mk.n); mk.n = 0; }
   for (const f of v.fx) {
     const was = f.t;
     f.t += dt;
@@ -810,6 +881,16 @@ function drawFx(g: Ctx, v: View, dt: number): void {
     g.beginPath(); g.arc(r.x, r.y, Math.max(0.5, r.r0 + (r.r1 - r.r0) * e), 0, TAU); g.stroke();
   }
   v.rings = v.rings.filter(r => r.life > 0);
+  for (const s of v.shards) {
+    s.life -= dt; s.vy += 300 * dt; s.vx *= 1 - Math.min(1, dt * 1.5); s.x += s.vx * dt; s.y += s.vy * dt; s.rot += s.vr * dt;
+    const k = Math.max(0, s.life / s.max), sc = 0.6 + 0.4 * k;
+    g.globalAlpha = Math.min(1, k * 2.5);
+    g.save(); g.translate(s.x, s.y); g.rotate(s.rot); g.scale(sc, sc);
+    g.drawImage(s.spr, s.sx, s.sy, s.sw, s.sh, -s.sw / 2, -s.sh / 2, s.sw, s.sh);
+    g.restore();
+  }
+  g.globalAlpha = 1;
+  v.shards = v.shards.filter(s => s.life > 0);
   for (const p of v.parts) {
     p.life -= dt; p.vy += p.grav * dt; p.x += p.vx * dt; p.y += p.vy * dt;
     g.globalAlpha = Math.max(0, Math.min(1, (p.life / p.max) * 2));
@@ -817,26 +898,68 @@ function drawFx(g: Ctx, v: View, dt: number): void {
     else { g.fillStyle = p.col; g.fillRect(Math.round(p.x), Math.round(p.y), p.size, p.size); }
   }
   v.parts = v.parts.filter(p => p.life > 0);
+  drawLoot(g, v, dt);
   for (const f of v.floats) {
     f.life -= dt; f.y += f.vy * dt; f.vy *= 0.94;
     g.globalAlpha = Math.max(0, Math.min(1, f.life / (f.max * 0.4)));
-    if (f.kr) label(g, f.x, f.y, f.txt, f.col, f.size);
+    // strong hits start big and snap down to size
+    const age = f.max - f.life, pk = f.pop > 0 && age < 0.1 ? 1 + f.pop * (1 - age / 0.1) : 1, size = f.size * pk;
+    if (f.kr) label(g, f.x, f.y, f.txt, f.col, size);
     else {
-      const x = Math.round(f.x - (textWidth(f.txt) * f.size) / 2), y = Math.round(f.y);
-      pixelText(g, f.txt, x + 1, y + 1, '#22151d', f.size); pixelText(g, f.txt, x, y, f.col, f.size);
+      const x = Math.round(f.x - (textWidth(f.txt) * size) / 2), y = Math.round(f.y - (pk - 1) * 3);
+      pixelText(g, f.txt, x + 1, y + 1, '#22151d', size); pixelText(g, f.txt, x, y, f.col, size);
     }
   }
   v.floats = v.floats.filter(f => f.life > 0);
   g.globalAlpha = 1;
 }
+/** Coins: a short hop, then a quickening flight into the counter. Each landing ticks and bumps the counter. */
+function drawLoot(g: Ctx, v: View, dt: number): void {
+  for (const c of v.loot) {
+    c.t += dt;
+    if (c.t < 0) continue;
+    const tgt = c.gem ? v.coinAt : v.goldAt;
+    if (c.t < 0.3 || !tgt) {
+      c.vy += 320 * dt; c.x += c.vx * dt; c.y += c.vy * dt;
+      if (!tgt && c.t > 0.7) c.done = true;
+    } else {
+      const k = Math.min(1, (c.t - 0.3) / 0.35), a = Math.min(1, dt * (4 + 26 * (1 - Math.pow(1 - k, 3))));
+      c.x += (tgt.x - c.x) * a; c.y += (tgt.y - c.y) * a;
+      if (Math.hypot(tgt.x - c.x, tgt.y - c.y) < 4 || c.t > 1.6) {
+        c.done = true;
+        if (c.gem) v.coinBump = 0.25; else v.goldBump = 0.25;
+        sfx('coin', c.gem ? 1 : 0);
+      }
+    }
+    const x = Math.round(c.x), y = Math.round(c.y);
+    if (c.gem) {
+      g.fillStyle = '#2f7a6c'; g.fillRect(x - 1, y - 2, 3, 5); g.fillRect(x - 2, y - 1, 5, 3);
+      g.fillStyle = '#7fdcca'; g.fillRect(x - 1, y - 1, 3, 3); g.fillStyle = '#ffffff'; g.fillRect(x, y - 1, 1, 1);
+    } else {
+      const wd = [3, 2, 1, 2][Math.floor(c.t * 18) % 4];
+      g.fillStyle = '#9a6a24'; g.fillRect(x - Math.floor(wd / 2) - 1, y - 2, wd + 2, 4);
+      g.fillStyle = '#f1cf8b'; g.fillRect(x - Math.floor(wd / 2), y - 1, wd, 2); g.fillStyle = '#fff3c4'; g.fillRect(x - Math.floor(wd / 2), y - 1, 1, 1);
+    }
+  }
+  v.loot = v.loot.filter(c => !c.done);
+}
+
 function drawBoss(g: Ctx, sim: Sim, v: View, dt: number): void {
   if (v.comboPop > 0) v.comboPop -= dt;
-  if (sim.combo >= 5) label(g, 152, 35, sim.combo + ' 콤보', '#7fdcca', 6 + (v.comboPop > 0 ? 3 * (v.comboPop / 0.18) : 0), 'right');
+  if (sim.combo >= 5) {
+    // the streak climbs the tier colours, and a bar under it shows how long it lasts without another kill
+    const col = comboCol(sim.combo), bw = 26;
+    label(g, 152, 35, sim.combo + ' 콤보', col, 6 + (v.comboPop > 0 ? 3 * Math.min(1, v.comboPop / 0.18) : 0), 'right');
+    g.fillStyle = 'rgba(34,21,29,0.75)'; g.fillRect(152 - bw, 38, bw, 2);
+    g.fillStyle = col; g.fillRect(152 - bw, 38, Math.round(bw * Math.max(0, Math.min(1, sim.comboT / 1.4))), 2);
+  }
   const b = sim.enemies.find(e => e.def.boss);
   if (!b) return;
-  const x = 36, w = 116, y = 6, fill = Math.max(0, Math.round((w * b.hp) / b.max));
-  g.fillStyle = '#22151d'; g.fillRect(x - 1, y - 1, w + 2, 7);
+  const x = 36, w = 116, y = 6, f = Math.max(0, b.hp / b.max), fill = Math.round(w * f);
+  v.bossTrail = v.bossTrail < f ? f : Math.max(f, v.bossTrail - dt * 0.5);
+  g.fillStyle = f < 0.2 && Math.sin(v.t * 10) > 0 ? '#ffe066' : '#22151d'; g.fillRect(x - 1, y - 1, w + 2, 7);
   g.fillStyle = '#5a1626'; g.fillRect(x, y, w, 5);
+  g.fillStyle = '#ffe0a8'; g.fillRect(x, y, Math.round(w * v.bossTrail), 5);
   g.fillStyle = '#ff5a6a'; g.fillRect(x, y, fill, 5);
   g.fillStyle = '#ffb0b8'; g.fillRect(x, y, fill, 1);
   label(g, x + w / 2, y + 15, b.def.name, '#ffffff', 7);
@@ -983,6 +1106,7 @@ function mythicCut(g: Ctx, v: View, L: Layout, it: Intro, real: number): void {
 export function draw(g: Ctx, sim: Sim | null, v: View, dt: number, real: number, L: Layout): void {
   v.t += dt > 0 ? dt : real * 0.35;
   if (v.goldBump > 0) v.goldBump -= dt;
+  if (v.coinBump > 0) v.coinBump -= dt;
   const key = v.stage + ':' + v.zone + ':' + L.vw + 'x' + L.vh + ':' + L.ox + ',' + L.oy;
   if (!v.scene || v.sceneKey !== key) { v.scene = buildScene(v.stage, v.zone, L); v.sceneKey = key; }
   g.setTransform(L.s, 0, 0, L.s, 0, 0);

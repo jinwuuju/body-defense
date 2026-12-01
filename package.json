@@ -1,6 +1,6 @@
 {
   "name": "body-defense",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "private": true,
   "type": "module",
   "description": "Body Defense - a pixel random-defense game for learning health journalism (Canvas 2D)",
