@@ -289,7 +289,7 @@ export function feed(v: View, ev: Ev): void {
       break;
     case 'resist': v.shake = Math.max(v.shake, 4); break;
     case 'zone': v.zone = ev.z; break;
-    case 'clear': text(v, 90, 112, '+' + ev.bonus + ' G', '#f1cf8b', 9); sfx('clear'); break;
+    case 'clear': text(v, 90, 112, '+' + ev.bonus + ' G', '#f1cf8b', 9); if (ev.coin) text(v, 90, 124, '코인 +' + ev.coin, '#7fdcca', 7); sfx('clear'); break;
     case 'upgrade': v.flash = 0.12; v.flashCol = '#7fdcca'; sfx('upgrade'); break;
     case 'sell': case 'move': sfx('click'); break;
     case 'wave': sfx('wave'); break;

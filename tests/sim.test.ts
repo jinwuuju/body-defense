@@ -325,15 +325,32 @@ describe('damage record', () => {
   });
 });
 
+describe('flow without quizzes (FLOW off)', () => {
+  it.each(['airway', 'stomach'])('%s never stops for a quiz, pays even waves and sends the boss key unit', stage => {
+    const s = newSim(41, { stage }), coins: number[] = [], sup: string[] = [];
+    startWave(s);
+    for (let i = 0; i < 200000 && !s.over; i++) {
+      expect(s.need).toBe('');
+      s.queue = []; s.enemies = []; s.bossAlive = false;
+      tick(s, 0.05);
+      for (const e of s.events) { if (e.t === 'clear' && e.coin) coins.push(e.n); if (e.t === 'summon' && e.supply) sup.push(e.id); }
+      s.events.length = 0;
+    }
+    expect(s.over).toBe(2);
+    expect(coins).toEqual([2, 4, 6, 8, 10, 12, 16, 18]);
+    expect(sup).toEqual(BRIEFS.filter(b => STAGE_DATA[stage].waves.some(w => w.boss === b.boss)).map(b => b.reward));
+  });
+});
+
 describe('balance', () => {
   it.each(['airway', 'stomach'])('%s lands in the target band: careful bot wins sometimes, careless never', stage => {
-    const N = 40;
+    const N = 80; // with the quizzes off the careful bot sits near 11-20%, so 80 runs keep the guard from flickering
     const run = (p: 'smart' | 'human' | 'dumb') => Array.from({ length: N }, (_, i) => runBot(7000 + i * 13, p, { stage }));
     const s = run('smart'), h = run('human'), d = run('dumb');
     const wins = (a: { win: boolean }[]) => a.filter(x => x.win).length / a.length;
     const avg = (a: { wave: number }[]) => a.reduce((x, y) => x + y.wave, 0) / a.length;
     console.log(stage + ' win smart ' + wins(s).toFixed(2) + ' human ' + wins(h).toFixed(2) + ' dumb ' + wins(d).toFixed(2) + ' · avg wave ' + avg(s).toFixed(1) + '/' + avg(h).toFixed(1) + '/' + avg(d).toFixed(1));
-    expect(wins(s)).toBeGreaterThan(0.1);
+    expect(wins(s)).toBeGreaterThan(0.05);
     expect(wins(s)).toBeLessThan(0.5);
     expect(wins(h)).toBeLessThan(0.3);
     expect(wins(d)).toBe(0);

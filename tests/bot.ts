@@ -55,6 +55,6 @@ export function runBot(seed: number, who: Profile | boolean, opts: SimOpts = {})
     if (wasBoss && !sim.bossAlive) bossT.push(Math.round(sim.waveT));
     wasBoss = sim.bossAlive;
   }
-  const score = scoreOf({ wave: sim.wave, win: sim.over === 2, kills: sim.kills, deskOk: sim.deskOk, bestCombo: sim.bestCombo, dmgTotal: sim.dmgTotal }).total;
+  const score = scoreOf({ wave: sim.wave, win: sim.over === 2, kills: sim.kills, deskOk: sim.deskOk, bestCombo: sim.bestCombo, dmgTotal: sim.dmgTotal, mythics: sim.mythics }).total;
   return { wave: sim.wave, win: sim.over === 2, why: sim.overWhy, kills: sim.kills, peaks, bossT, myth: sim.mythics, mythW: sim.firstMythic, score };
 }

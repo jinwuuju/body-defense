@@ -1,5 +1,5 @@
 import './ui/style.css';
-import { ENEMY, GACHA, QUIPS, TIER_NAME, TIER_SELL, UNIT, stageOf, type Recipe } from './data/defs';
+import { ENEMY, FLOW, GACHA, QUIPS, TIER_NAME, TIER_SELL, UNIT, stageOf, type Recipe } from './data/defs';
 import { BRIEFS, CARDS } from './data/desk';
 import { abxReady, canCraft, capOf, cellAt, cellCenter, count, craft, gamble, merge, move, newSim, resolveBrief, resolveDesk, sell, startWave, summon, summonCost, tick, useAbx, type Ev, type Sim } from './core/sim';
 import { setMuted, sfx, unlockAudio } from './view/audio';
@@ -235,7 +235,7 @@ function closeGacha(): void { $('#gacha').classList.add('hidden'); $('#bottom').
 function roll(i: number): void {
   const s = sim, o = GACHA[i], b = gxBtns[i];
   if (!s || s.over || rolling || !o) return;
-  if (s.coins < o.cost) { sfx('bad'); ticker('취재 코인이 부족하다. 데스크 콜·정예·보스로 얻는다', 'bad'); return; }
+  if (s.coins < o.cost) { sfx('bad'); ticker(FLOW.desk ? '취재 코인이 부족하다. 데스크 콜·정예·보스로 얻는다' : '취재 코인이 부족하다. 짝수 웨이브·정예·보스로 얻는다', 'bad'); return; }
   rolling = true;
   gxBtns.forEach(x => x.classList.add('busy'));
   b.classList.remove('win', 'lose'); b.classList.add('rolling');
@@ -372,6 +372,7 @@ function onEvent(ev: Ev): void {
     case 'summon': case 'merge': case 'mythic':
       if (addOnce(save.seenUnits, ev.id)) { store(save); ticker(`<b>새 유닛</b>${UNIT[ev.id].name} · ${UNIT[ev.id].plain}`); }
       else if (ev.gift) ticker(`<b>획득</b>${UNIT[ev.id].name}`);
+      if (ev.supply) banner('지원 도착', UNIT[ev.id].name + ' · 이번 보스에 잘 듣는다', 'legend');
       if (ev.t === 'mythic') { const r = mythRecipes.find(x => x.id === ev.id); if (r && addOnce(save.recipes, r.id)) { store(save); ticker(`<b>관계 발견</b>${r.link}`); } }
       mythDirty = true;
       refreshSel();

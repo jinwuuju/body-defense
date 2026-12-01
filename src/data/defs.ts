@@ -11,8 +11,14 @@ export const KIND_NAME: Record<Kind, string> = {
 };
 // Balance knobs (tuned with tests/sweep and tests/diag.test.ts). hp/grow/cnt: enemy hp, growth per wave and count;
 // boss: boss hp multiplier; gold: kill gold multiplier; sumStep/sumMax: summon cost growth and cap; odds: hero/legend summon odds.
-// 2026-12-01 target: careful bot about 25%, human-like bot about 13%, careless bot 0% (luck decides the close runs).
-export const TUNE = { hp: 1.3, grow: 1.26, cnt: 1.7, boss: 1.1, gold: 1, sumStep: 2, sumMax: 60, odds: 1 };
+// 2026-12-01 target: human-like bot about 13-15%, careless bot 0% (luck decides the close runs). With the quizzes off (FLOW)
+// the careful bot only differs by faster hands, so it lands near the human-like one (docs/GUIDE.md §7, §14).
+// waveCoin/waveGold: what an even-wave clear pays while the desk call is off (the coin and gold a right answer used to pay);
+// supply: 1 = the boss's key unit arrives as support while the briefing is off.
+export const TUNE = { hp: 1.3, grow: 1.26, cnt: 1.7, boss: 1.0, gold: 1, sumStep: 2, sumMax: 60, odds: 1, waveCoin: 1, waveGold: 25, supply: 1 };
+/** Learning layers that stop the game: the desk-call quiz after even waves, the boss briefing quiz, the deadline steps after a run.
+ *  Temporarily off (2026-12-01 play feedback: quizzes break the flow of the game). Set true to bring one back; its rewards return with it. */
+export const FLOW = { desk: false, brief: false, deadline: false };
 export const TIER_NAME = ['일반', '희귀', '영웅', '전설', '신화'];
 export const TIER_COLOR = ['#b9c0cc', '#6fb3f2', '#b98cf5', '#f6c453', '#ff7a8a'];
 export const TIER_SELL = [8, 20, 50, 120, 300];

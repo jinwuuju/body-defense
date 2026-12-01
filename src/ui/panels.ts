@@ -1,5 +1,5 @@
 // Modal panels: title, desk call, boss briefing, upgrades, recipe card, notebook, deadline.
-import { ALL_LINKS, ALL_RECIPES, ENEMY, ENEMY_STAGE, FAM_NAME, KIND_NAME, TIER_NAME, UNIT, UNIT_STAGE, stageOf, type Kind, type Recipe, type UnitDef } from '../data/defs';
+import { ALL_LINKS, ALL_RECIPES, ENEMY, ENEMY_STAGE, FAM_NAME, FLOW, KIND_NAME, TIER_NAME, UNIT, UNIT_STAGE, stageOf, type Kind, type Recipe, type UnitDef } from '../data/defs';
 import { CARDS, CARD_TYPE_ASK, CARD_TYPE_NAME, FACTS, HEADSETS, type Brief, type Card } from '../data/desk';
 import { canCraft, count, upCost, upgrade, type Sim, type UpFam } from '../core/sim';
 import { STAGE, STAGES } from '../data/meta';
@@ -117,9 +117,9 @@ function notebookBody(save: Save, tab: number): string {
   }
   if (tab === 2) {
     const ws = CARDS.filter(c => (save.wrong[c.id] || 0) > 0);
-    return ws.length ? ws.map(c => `<div class='entry'><b>${c.q}</b><p class='fact'>정답 · ${c.a[0]}</p><p class='pit'>${c.why}</p></div>`).join('') : `<p class='hint'>오답이 없다. 틀린 문제는 오답 몬스터로 돌아오고, 잡으면 여기서 지워진다.</p>`;
+    return ws.length ? ws.map(c => `<div class='entry'><b>${c.q}</b><p class='fact'>정답 · ${c.a[0]}</p><p class='pit'>${c.why}</p></div>`).join('') : `<p class='hint'>${FLOW.desk ? '오답이 없다. 틀린 문제는 오답 몬스터로 돌아오고, 잡으면 여기서 지워진다.' : '오답이 없다. 데스크 콜은 지금 쉬는 중이다.'}</p>`;
   }
-  return save.articles.length ? save.articles.slice().reverse().map(a => `<div class='entry'><small>${a.date} · ${a.win ? '완주' : a.wave + '웨이브'} · 데스크 평가 ${a.score}/5</small><b>${esc(a.headline)}</b>${a.lead ? `<p class='fact'>${esc(a.lead)}</p>` : ''}${a.plan ? `<p class='pit'>기획 · ${esc(a.plan)}</p>` : ''}</div>`).join('') : `<p class='hint'>아직 쓴 기사가 없다. 한 판이 끝나면 마감에서 기사를 쓴다.</p>`;
+  return save.articles.length ? save.articles.slice().reverse().map(a => `<div class='entry'><small>${a.date} · ${a.win ? '완주' : a.wave + '웨이브'} · 데스크 평가 ${a.score}/5</small><b>${esc(a.headline)}</b>${a.lead ? `<p class='fact'>${esc(a.lead)}</p>` : ''}${a.plan ? `<p class='pit'>기획 · ${esc(a.plan)}</p>` : ''}</div>`).join('') : `<p class='hint'>${FLOW.deadline ? '아직 쓴 기사가 없다. 한 판이 끝나면 마감에서 기사를 쓴다.' : '아직 쓴 기사가 없다. 마감은 지금 쉬는 중이다.'}</p>`;
 }
 
 /** Notebook with its four tabs, drawn into any element (a modal in battle, a tab on the home screen). */
@@ -151,7 +151,14 @@ function countUp(el: HTMLElement, to: number): void {
   };
   requestAnimationFrame(step);
 }
-/** Deadline: every run ends with a short article built from what the player saw. */
+/** Counts a finished run in the save and pays XP. bonus: the deadline grade × 40, or its average while the deadline is off. */
+function recordRun(sim: Sim, save: Save, stage: string, bonus: number): { xp: number; before: string; after: string } {
+  const win = sim.over === 2, xp = sim.wave * 10 + (win ? 200 : 0) + sim.deskOk * 10 + bonus, before = rankOf(save.xp).name;
+  save.runs++; if (win) save.wins++; save.xp += xp;
+  if (stage === 'airway') save.best = Math.max(save.best, sim.wave); // legacy stage-1 record from before bestWave per stage
+  return { xp, before, after: rankOf(save.xp).name };
+}
+/** Result screen, then (when the deadline is on) a short article built from what the player saw. */
 export function showDeadline(sim: Sim, save: Save, done: (again: boolean) => void): void {
   const win = sim.over === 2, wave = sim.wave;
   const stage = STAGE[sim.stage] ? sim.stage : 'airway', st = STAGE[stage], mine = (x: { st?: string }): boolean => (x.st || 'airway') === stage;
@@ -164,12 +171,14 @@ export function showDeadline(sim: Sim, save: Save, done: (again: boolean) => voi
 
   // Rewards are paid once, here: money for every run, a stage chest for a clear. The first clear opens the next stage.
   const next = STAGES[STAGES.indexOf(st) + 1], opens = !!next && next.open && win && !unlocked(next.id, save.clears);
-  const sc = scoreOf({ wave, win, kills: sim.kills, deskOk: sim.deskOk, bestCombo: sim.bestCombo, dmgTotal: sim.dmgTotal });
+  const sc = scoreOf({ wave, win, kills: sim.kills, deskOk: sim.deskOk, bestCombo: sim.bestCombo, dmgTotal: sim.dmgTotal, mythics: sim.mythics });
   const money = moneyFor(sc.total), best0 = save.bestScore[stage] || 0, newBest = sc.total > best0;
   save.money += money;
   if (newBest) save.bestScore[stage] = sc.total;
   save.bestWave[stage] = Math.max(save.bestWave[stage] || 0, wave);
   if (win) { save.chests[stage] = (save.chests[stage] || 0) + 1; save.clears[stage] = (save.clears[stage] || 0) + 1; }
+  // with the deadline off, the run is counted right here (XP gets the average deadline grade)
+  const quick = FLOW.deadline ? null : recordRun(sim, save, stage, 100);
   store(save);
   const accs = equippedAcc(save), total = Math.max(1, sim.dmgTotal);
   const dmg = Object.entries(sim.dmgBy).filter(([id]) => UNIT[id]).sort((a, b) => b[1] - a[1]).slice(0, 8), top = dmg.length ? dmg[0][1] : 1;
@@ -180,10 +189,10 @@ export function showDeadline(sim: Sim, save: Save, done: (again: boolean) => voi
       <div class='score'><small>점수</small><b class='cnt'>0</b>${newBest ? `<span class='best'>최고 기록!</span>` : `<span class='prev'>최고 ${fmt(best0)}</span>`}</div>
       <details class='parts'><summary>점수 내역</summary><ul>${sc.parts.map(p => `<li><span>${p[0]}</span><b>${fmt(p[1])}</b></li>`).join('')}</ul></details>
       <h4 class='dmgh'>누적 피해 <b>${fmt(sim.dmgTotal)}</b></h4><ul class='dmg'>${rows || `<li class='lock'>기록된 피해가 없다</li>`}</ul>
-      <div class='rwd'><span class='pill'><img src='${uiIcon('money')}' alt=''>원고료 <b>+${fmt(money)}</b></span>${win ? `<span class='pill gold'><img src='${uiIcon('chest')}' alt=''>${st.name} 상자 <b>+1</b></span>` : ''}${opens && next ? `<span class='pill gold'><img src='${uiIcon('swords')}' alt=''>${next.n}단계 ${next.name} <b>열림!</b></span>` : ''}</div>
+      <div class='rwd'><span class='pill'><img src='${uiIcon('money')}' alt=''>원고료 <b>+${fmt(money)}</b></span>${win ? `<span class='pill gold'><img src='${uiIcon('chest')}' alt=''>${st.name} 상자 <b>+1</b></span>` : ''}${opens && next ? `<span class='pill gold'><img src='${uiIcon('swords')}' alt=''>${next.n}단계 ${next.name} <b>열림!</b></span>` : ''}${quick ? `<span class='pill'>XP <b>+${quick.xp}</b>${quick.before !== quick.after ? ' · 승진! ' + quick.after : ''}</span>` : ''}</div>
       ${win ? `<div class='chestbox'><img class='bigchest' src='${uiIcon('chest')}' alt=''><button class='openc primary'>상자 열기</button></div><div class='rvhost'></div>` : `<p class='hint'>클리어하면 ${st.name} 상자를 얻는다. 원고료를 모아 홈의 상자 버튼에서 살 수도 있다.</p>`}
-      <ul class='stats'><li>처치 <b>${sim.kills}</b></li><li>최고 콤보 <b>${sim.bestCombo}</b></li><li>데스크 콜 <b>${sim.deskOk}/${sim.deskAll}</b></li><li>신화 <b>${sim.mythics}</b></li><li>오남용 <b>${sim.misuseTotal}</b></li></ul>
-      <p class='hint'>판은 끝났지만 기사는 남는다. 본 것으로 마감하자.</p><button class='go primary'>마감하러 가기</button>`, 'deadline');
+      <ul class='stats'><li>처치 <b>${sim.kills}</b></li><li>최고 콤보 <b>${sim.bestCombo}</b></li>${FLOW.desk ? `<li>데스크 콜 <b>${sim.deskOk}/${sim.deskAll}</b></li>` : ''}<li>신화 <b>${sim.mythics}</b></li><li>오남용 <b>${sim.misuseTotal}</b></li></ul>
+      ${FLOW.deadline ? `<p class='hint'>판은 끝났지만 기사는 남는다. 본 것으로 마감하자.</p><button class='go primary'>마감하러 가기</button>` : `<div class='rowbtn'><button class='again primary'>다시 취재</button><button class='go'>홈으로</button></div>`}`, 'deadline');
     countUp($('.cnt', m), sc.total);
     if (newBest) window.setTimeout(() => sfx('gWin', 2), 950);
     on(m, '.openc', b => {
@@ -193,7 +202,8 @@ export function showDeadline(sim: Sim, save: Save, done: (again: boolean) => voi
       (b.closest('.chestbox') as HTMLElement).classList.add('hidden');
       revealChest($('.rvhost', m), res, () => undefined);
     });
-    on(m, '.go', stepFacts);
+    if (FLOW.deadline) on(m, '.go', stepFacts);
+    else { on(m, '.again', () => { closeModal(); done(true); }); on(m, '.go', () => { closeModal(); done(false); }); }
   };  const stepFacts = (): void => {
     const m = openModal(`<div class='tag'>마감 1/3 · 팩트 고르기</div><h3>기사에 넣을 사실 ${need}개를 고르자</h3><p class='hint'>틀리거나 부풀린 문장이 섞여 있다.</p>
       <div class='opts'>${facts.map(f => `<button class='opt'>${f.text}</button>`).join('')}</div><button class='go primary' disabled>다음</button>`, 'deadline');
@@ -222,14 +232,10 @@ export function showDeadline(sim: Sim, save: Save, done: (again: boolean) => voi
   const stepReview = (lead: string, plan: string): void => {
     const mine = picked.map(i => facts[i]), okN = mine.filter(f => f.ok).length, badN = mine.length - okN, h = heads[head];
     const score = Math.max(0, Math.min(3, Math.round(((okN - badN) / Math.max(1, need)) * 3))) + (h.ok ? 1 : 0) + (lead.length >= 20 ? 1 : 0);
-    const xp = wave * 10 + (win ? 200 : 0) + sim.deskOk * 10 + score * 40;
-    const before = rankOf(save.xp).name;
-    save.runs++; if (win) save.wins++; save.xp += xp;
-    if (stage === 'airway') save.best = Math.max(save.best, wave); // legacy stage-1 record from before bestWave per stage
+    const { xp, before, after } = recordRun(sim, save, stage, score * 40);
     save.articles.push({ date: new Date().toISOString().slice(0, 10), wave, win, headline: h.text, facts: mine.map(f => f.text), lead, plan, score });
     if (save.articles.length > 30) save.articles.shift();
     store(save);
-    const after = rankOf(save.xp).name;
     const factNotes = facts.map((f, i) => (f.ok ? '' : `<li class='${picked.includes(i) ? 'bad' : 'good'}'>${picked.includes(i) ? '넣으면 안 됐다' : '잘 걸렀다'} · ${f.text}<small>${f.why}</small></li>`)).join('');
     const right = heads.find(x => x.ok) || h;
     const prompt = ['건강기자 수습이 쓴 리드를 첨삭해 주세요. 정확한지, 과장이 없는지, 독자가 이해하기 쉬운지 봐 주세요.', '', '[확인한 사실]'].concat(mine.filter(f => f.ok).map(f => '- ' + f.text), ['', '[제목]', h.text, '', '[리드]', lead, plan ? NL + '[기획 한 줄]' + NL + plan : '']).join(NL);

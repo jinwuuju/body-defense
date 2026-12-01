@@ -1,6 +1,7 @@
 // Pure game simulation (no DOM). The view reads state and drains sim.events for effects.
 // Stage rules (prevention, buffs, boss skills, complications, the manual skill) come from StageData, so one engine runs every stage.
-import { ENEMY, GACHA, TIER_SELL, TUNE, UNIT, poolOf, stageOf, type EnemyDef, type Kind, type Recipe, type StageData, type UnitDef } from '../data/defs';
+import { BRIEFS } from '../data/desk';
+import { ENEMY, FLOW, GACHA, TIER_SELL, TUNE, UNIT, poolOf, stageOf, type EnemyDef, type Kind, type Recipe, type StageData, type UnitDef } from '../data/defs';
 import type { BuffRule } from '../data/kit';
 
 export const W = 180, H = 196;
@@ -224,14 +225,25 @@ export function startWave(sim: Sim): void {
 }
 function endWave(sim: Sim): void {
   sim.graceT = 0; sim.bossBuff = 1;
-  const bonus = 20 + 4 * sim.wave;
-  sim.gold += bonus;
-  sim.events.push({ t: 'clear', n: sim.wave, bonus });
-  if (sim.wave >= sim.st.waves.length) { sim.over = 2; sim.events.push({ t: 'over', win: true }); return; }
-  const next = sim.st.waves[sim.wave];
-  if (next.boss) { sim.need = 'brief'; sim.needBoss = next.boss; }
-  else if (sim.wave % 2 === 0) sim.need = 'desk';
+  const next = sim.wave < sim.st.waves.length ? sim.st.waves[sim.wave] : null, deskTurn = !!next && !next.boss && sim.wave % 2 === 0;
+  // with the desk call off, the coin a right answer used to pay comes with the wave clear: a steady gacha rhythm without a quiz
+  const paid = deskTurn && !FLOW.desk, bonus = 20 + 4 * sim.wave + (paid ? TUNE.waveGold : 0), coin = paid ? TUNE.waveCoin : 0;
+  sim.gold += bonus; sim.coins += coin;
+  sim.events.push({ t: 'clear', n: sim.wave, bonus, coin });
+  if (!next) { sim.over = 2; sim.events.push({ t: 'over', win: true }); return; }
+  if (next.boss) {
+    if (FLOW.brief) { sim.need = 'brief'; sim.needBoss = next.boss; }
+    else { startWave(sim); supply(sim, next.boss); }
+  } else if (deskTurn && FLOW.desk) sim.need = 'desk';
   else startWave(sim);
+}
+/** With the briefing off, the boss's key unit (what a good question used to earn) arrives as support when the boss wave starts. */
+function supply(sim: Sim, boss: string): void {
+  const b = BRIEFS.find(x => x.boss === boss);
+  if (!TUNE.supply || !b) return;
+  const i = place(sim, b.reward);
+  if (i >= 0) sim.events.push({ t: 'summon', cell: i, id: b.reward, tier: UNIT[b.reward].tier, gift: true, supply: true });
+  else sim.gold += 150;
 }
 function lose(sim: Sim, why: string): void { sim.over = 1; sim.overWhy = why; sim.events.push({ t: 'over', win: false, why }); }
 

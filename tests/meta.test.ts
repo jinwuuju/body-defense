@@ -120,5 +120,7 @@ describe('score', () => {
     const a = scoreOf(base).total, b = scoreOf({ ...base, wave: 15 }).total, c = scoreOf({ ...base, wave: 20, win: true }).total;
     expect(b).toBeGreaterThan(a);
     expect(c).toBeGreaterThan(b + 10000);
+    expect(scoreOf({ ...base, mythics: 2 }).total).toBe(a + 600);
+    expect(scoreOf({ ...base, deskOk: 0 }).parts.some(p => p[0].startsWith('데스크'))).toBe(false);
   });
 });

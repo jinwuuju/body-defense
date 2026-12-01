@@ -92,13 +92,13 @@ export function attend(m: Meta, today: string, stage = latestStage()): { day: nu
   return { day, reward };
 }
 
-export interface RunStats { wave: number; win: boolean; kills: number; deskOk: number; bestCombo: number; dmgTotal: number; }
+export interface RunStats { wave: number; win: boolean; kills: number; deskOk: number; bestCombo: number; dmgTotal: number; mythics?: number; }
 export interface Score { total: number; parts: [string, number][]; }
 export function scoreOf(r: RunStats): Score {
-  const parts: [string, number][] = [
-    ['웨이브 ' + r.wave + ' × 500', r.wave * 500], ['처치 ' + r.kills + ' × 10', r.kills * 10], ['데스크 콜 정답 ' + r.deskOk + ' × 200', r.deskOk * 200],
-    ['최고 콤보 ' + r.bestCombo + ' × 15', r.bestCombo * 15], ['누적 피해 ÷ 200', Math.floor(r.dmgTotal / 200)],
-  ];
+  const my = r.mythics || 0, parts: [string, number][] = [['웨이브 ' + r.wave + ' × 500', r.wave * 500], ['처치 ' + r.kills + ' × 10', r.kills * 10]];
+  if (r.deskOk > 0) parts.push(['데스크 콜 정답 ' + r.deskOk + ' × 200', r.deskOk * 200]);
+  if (my > 0) parts.push(['신화 ' + my + ' × 300', my * 300]);
+  parts.push(['최고 콤보 ' + r.bestCombo + ' × 15', r.bestCombo * 15], ['누적 피해 ÷ 200', Math.floor(r.dmgTotal / 200)]);
   if (r.win) parts.push(['완주 보너스', 10000]);
   return { total: parts.reduce((a, p) => a + p[1], 0), parts };
 }
