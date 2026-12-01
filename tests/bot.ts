@@ -29,7 +29,7 @@ export function runBot(seed: number, smart: boolean): BotResult {
           if (i >= 0 && smart) sell(sim, i); else break;
         } else if (res < 0) break;
       }
-      if (sim.coins > 0) gamble(sim, smart ? 0.26 : 0.12);
+      if (sim.coins > 0) gamble(sim, smart ? (sim.coins >= 2 ? 3 : 2) : 1); // careful: legend when affordable
       const full = sim.cells.every(c => !!c);
       const fams: UpFam[] = ['struct', 'immune', 'med'];
       const f = fams[Math.floor(r() * 3)];

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { ENEMIES, ENEMY, POOL, RECIPES, UNIT, UNITS, WAVES } from '../src/data/defs';
+import { ENEMIES, ENEMY, GACHA, POOL, RECIPES, UNIT, UNITS, WAVES } from '../src/data/defs';
 import { BRIEFS, CARDS, FACTS, HEADSETS } from '../src/data/desk';
-import { makeOffers } from '../src/core/gamble';
-import { LOOP, PX0, PY0, capOf, cellAt, cellCenter, count, craft, merge, mul, newSim, odds, pathPos, place, resolveDesk, rng, spawn, startWave, tick, useAbx } from '../src/core/sim';
+import { LOOP, PX0, PY0, capOf, cellAt, cellCenter, count, craft, gamble, merge, mul, newSim, odds, pathPos, place, resolveDesk, spawn, startWave, tick, useAbx } from '../src/core/sim';
+import { TIER_LOOK } from '../src/view/tiers';
 import { runBot } from './bot';
 
 describe('data', () => {
@@ -62,7 +62,10 @@ describe('board', () => {
     expect(merge(sim, a)).toBe(true);
     expect(UNIT[sim.cells[a]!.id].tier).toBe(1);
     place(sim, 'mucus'); place(sim, 'cilia'); place(sim, 'cough');
+    sim.events.length = 0;
     expect(craft(sim, 'esc')).toBeGreaterThanOrEqual(0);
+    const ev = sim.events.find(e => e.t === 'mythic')!;
+    expect(ev.from.length).toBe(3);
     expect(count(sim, 'esc')).toBe(1);
     expect(count(sim, 'mucus')).toBe(0);
   });
@@ -95,18 +98,51 @@ describe('board', () => {
   });
 });
 
-describe('gamble offers', () => {
-  it('always has one better offer and sane probabilities', () => {
-    const r = rng(42);
-    for (let i = 0; i < 300; i++) {
-      const o = makeOffers(r);
-      expect(o.a.p).not.toBe(o.b.p);
-      for (const x of [o.a, o.b]) { expect(x.p).toBeGreaterThan(0.03); expect(x.p).toBeLessThan(0.4); }
-      expect(Math.abs(o.a.p - o.b.p)).toBeGreaterThan(0.04);
+describe('gacha', () => {
+  it('shows sane odds and costs', () => {
+    expect(GACHA.map(o => o.tier)).toEqual([1, 2, 3]);
+    for (const o of GACHA) { expect(o.p).toBeGreaterThan(0); expect(o.p).toBeLessThan(1); expect(o.cost).toBeGreaterThanOrEqual(1); }
+  });
+  it('pays coins and lands near the shown odds', () => {
+    for (const o of GACHA) {
+      let ok = 0;
+      const N = 3000;
+      for (let i = 0; i < N; i++) {
+        const sim = newSim(900 + i * 13);
+        sim.coins = o.cost;
+        const r = gamble(sim, o.tier);
+        expect(sim.coins).toBe(0);
+        if (r.ok) { ok++; expect(UNIT[r.id].tier).toBe(o.tier); expect(r.placed).toBe(true); }
+      }
+      expect(Math.abs(ok / N - o.p)).toBeLessThan(0.03);
     }
+  });
+  it('does nothing without enough coins', () => {
+    const sim = newSim(4);
+    sim.coins = 1;
+    expect(gamble(sim, 3).ok).toBe(false);
+    expect(sim.coins).toBe(1);
+  });
+  it('pays gold when the board has no room', () => {
+    const sim = newSim(8);
+    for (let i = 0; i < sim.cells.length; i++) sim.cells[i] = { id: 'cough', n: 3, cds: [0, 0, 0], nx: 0 };
+    let r = { ok: false, id: '', placed: false };
+    for (let k = 0; k < 40 && !r.ok; k++) { sim.coins = 1; r = gamble(sim, 1); }
+    expect(r.ok).toBe(true);
+    expect(r.placed).toBe(false);
   });
 });
 
+describe('tier look', () => {
+  it('grows with every tier', () => {
+    for (let z = 1; z < TIER_LOOK.length; z++) {
+      expect(TIER_LOOK[z].scale).toBeGreaterThan(TIER_LOOK[z - 1].scale);
+      expect(TIER_LOOK[z].plate).toBeGreaterThan(TIER_LOOK[z - 1].plate);
+      expect(TIER_LOOK[z].ambient).toBeGreaterThanOrEqual(TIER_LOOK[z - 1].ambient);
+    }
+    expect(TIER_LOOK.length).toBe(5);
+  });
+});
 describe('balance', () => {
   it('a careful bot gets further than a careless one', () => {
     const N = 24;

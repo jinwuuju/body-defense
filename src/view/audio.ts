@@ -22,14 +22,23 @@ export function buzz(ms: number): void { try { if (!muted && navigator.vibrate) 
 
 export function sfx(name: string, n = 0): void {
   if (!ac || muted) return;
-  const now = performance.now(), gap = name === 'hit' ? 45 : name === 'kill' ? 30 : 20;
+  const now = performance.now(), gap = name === 'hit' ? 45 : name === 'kill' ? 30 : name === 'zap' || name === 'boom' ? 80 : name === 'land' ? 60 : 20;
   if (now - (last[name] || 0) < gap) return;
   last[name] = now;
   switch (name) {
     case 'hit': tone(520 + Math.random() * 120, 0.04, 'square', 0.018); break;
     case 'crit': tone(880, 0.08, 'square', 0.04, 1320); break;
     case 'kill': tone(300 + Math.min(20, n) * 28, 0.09, 'triangle', 0.06, 620 + Math.min(20, n) * 40); break;
-    case 'summon': tone(420 + n * 110, 0.1, 'square', 0.05, 640 + n * 150); if (n >= 2) tone(900 + n * 120, 0.16, 'triangle', 0.05, 0, 0.08); break;
+    case 'summon': tone(420 + n * 110, 0.1, 'square', 0.05, 640 + n * 150); if (n >= 2) tone(900 + n * 120, 0.16, 'triangle', 0.05, 0, 0.08); if (n >= 3) [1047, 1319, 1568, 2093].forEach((f, i) => tone(f, 0.18, 'triangle', 0.05, 0, 0.16 + i * 0.06)); break;
+    case 'land': tone(170 + n * 40, 0.09, 'sine', 0.09 + n * 0.02, 70); break;
+    case 'zap': tone(1500, 0.07, 'sawtooth', 0.025, 260); break;
+    case 'boom': tone(120, 0.22, 'sine', 0.13, 42); tone(90, 0.1, 'square', 0.025, 40); break;
+    // gacha: n is the tier rolled for
+    case 'gRoll': for (let i = 0; i < 7; i++) tone(480 + i * 85 + n * 60, 0.045, 'square', 0.03, 0, i * 0.07); break;
+    case 'gWin': [523, 659, 784, 1047, 1319, 1568].slice(0, 2 + n).forEach((f, i) => tone(f, 0.14 + n * 0.03, 'triangle', 0.07, 0, i * 0.06)); if (n >= 3) tone(2093, 0.45, 'sine', 0.05, 0, (2 + n) * 0.06); break;
+    case 'gLose': tone(330, 0.12, 'square', 0.035, 220); tone(196, 0.24, 'triangle', 0.05, 130, 0.1); break;
+    case 'ready': [784, 1175, 1568].forEach((f, i) => tone(f, 0.12, 'triangle', 0.05, 0, i * 0.07)); break;
+    case 'cut': tone(110, 0.6, 'sawtooth', 0.045, 880); tone(60, 0.8, 'sine', 0.13, 38, 0.6); [523, 659, 784, 1047, 1319, 1568, 2093].forEach((f, i) => tone(f, 0.32, 'triangle', 0.06, 0, 0.6 + i * 0.05)); break;
     case 'merge': [523, 659, 784].forEach((f, i) => tone(f, 0.12, 'square', 0.05, 0, i * 0.06)); break;
     case 'mythic': [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, 0.2, 'triangle', 0.07, 0, i * 0.08)); break;
     case 'boss': tone(160, 0.5, 'sawtooth', 0.07, 80); tone(170, 0.5, 'sawtooth', 0.05, 90, 0.25); break;

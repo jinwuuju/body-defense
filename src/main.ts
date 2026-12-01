@@ -1,13 +1,13 @@
 import './ui/style.css';
-import { ENEMY, QUIPS, TIER_SELL, UNIT, WAVES, ZONES } from './data/defs';
+import { ENEMY, GACHA, QUIPS, RECIPES, TIER_NAME, TIER_SELL, UNIT, WAVES, ZONES } from './data/defs';
 import { BRIEFS, CARDS } from './data/desk';
-import { abxReady, capOf, cellAt, cellCenter, count, merge, move, newSim, resolveBrief, resolveDesk, sell, startWave, summon, summonCost, tick, useAbx, type Ev, type Sim } from './core/sim';
-import { setMuted, unlockAudio } from './view/audio';
-import { computeLayout, type Layout } from './view/layout';
+import { abxReady, canCraft, capOf, cellAt, cellCenter, count, craft, gamble, merge, move, newSim, resolveBrief, resolveDesk, sell, startWave, summon, summonCost, tick, useAbx, type Ev, type Sim } from './core/sim';
+import { setMuted, sfx, unlockAudio } from './view/audio';
+import { MAP_H, computeLayout, type Layout } from './view/layout';
 import { draw, feed, newView, type View } from './view/render';
 import { enemyIcon, mapSprite, uiIcon, unitIcon } from './view/sprites';
 import { $, initModal, modalOpen } from './ui/dom';
-import { enemyInfo, showBrief, showDeadline, showDesk, showGamble, showNotebook, showRecipes, showTitle, showUpgrade, unitInfo } from './ui/panels';
+import { enemyInfo, recipeInfo, showBrief, showDeadline, showDesk, showNotebook, showTitle, showUpgrade, unitInfo } from './ui/panels';
 import { addOnce, loadSave, pickCard, store } from './ui/store';
 
 const app = $('#app');
@@ -20,17 +20,24 @@ app.innerHTML = `
       <div class='tools'><button id='spd' title='속도'>×1</button><button id='pau' title='일시정지'>Ⅱ</button><button id='snd' title='소리'>♪</button></div>
     </div>
     <div id='ticker'></div>
+    <div id='myth' class='hidden'></div>
     <div id='card' class='hidden'></div>
     <div id='cellact' class='hidden'><button id='ca-merge' class='primary'>합성</button><button id='ca-sell'>판매</button></div>
     <div id='banner'></div>
+    <div id='tip'></div>
     <div id='bottom'>
       <button id='coach'></button>
-      <div class='wallet'><span id='gdw' class='pill'><i class='dot g'></i><b id='gd'>0</b></span><span class='pill'><i class='dot c'></i><b id='cn'>0</b></span><span id='mis' class='pill hidden'></span></div>
+      <div id='gacha' class='hidden'>
+        <div class='ghead'><b>확률 뽑기</b><span class='pill'><i class='dot c'></i><b id='gcn'>0</b></span><button id='gx-x' aria-label='닫기'>×</button></div>
+        <div class='gopts'>${GACHA.map((o, i) => `<button class='gx t${o.tier}' data-i='${i}' title='${i + 1}'><span class='gem'></span><b>${TIER_NAME[o.tier]}</b><em>${Math.round(o.p * 100)}%</em><span class='cost'><i class='dot c'></i>${o.cost}</span><small class='rec'></small><span class='stamp'></span></button>`).join('')}</div>
+        <p class='gnote'>표시 확률과 내 기록을 견줘 보자. 시도가 쌓일수록 가까워진다.</p>
+      </div>
+      <div class='wallet'><span id='gdw' class='pill'><i class='dot g'></i><b id='gd'>0</b></span><span id='cnw' class='pill'><i class='dot c'></i><b id='cn'>0</b></span><span id='mis' class='pill hidden'></span></div>
       <div class='row'>
         <button id='b-up' class='sq' title='강화'><img alt=''><small>강화</small></button>
-        <button id='b-gam' class='sq' title='확률 뽑기'><img alt=''><small>뽑기</small></button>
+        <button id='b-gam' class='sq' title='확률 뽑기 (G)'><img alt=''><small>뽑기</small></button>
         <button id='b-sum' class='summon' title='소환 (스페이스)'><b>소환</b><span><i class='dot g'></i><em id='sumc'>20</em></span></button>
-        <button id='b-rec' class='sq' title='신화 조합'><img alt=''><small>조합</small></button>
+        <button id='b-mrg' class='sq' title='모두 합성 (M)'><img alt=''><small>합성</small><i id='mrgn' class='badge hidden'></i></button>
         <button id='b-note' class='sq' title='취재수첩'><img alt=''><small>수첩</small></button>
         <button id='abx' class='hidden' title='항생제 투여 (A)'><img alt=''><span id='abxt'>투여</span></button>
       </div>
@@ -39,17 +46,18 @@ app.innerHTML = `
   <div id='modal'></div>`;
 initModal($('#modal'));
 const setIcon = (sel: string, url: string): void => { ($(sel) as unknown as HTMLImageElement).src = url; };
-setIcon('#b-up img', uiIcon('up')); setIcon('#b-gam img', uiIcon('dice')); setIcon('#b-rec img', uiIcon('star')); setIcon('#b-note img', uiIcon('book')); setIcon('#abx img', unitIcon('abx'));
+setIcon('#b-up img', uiIcon('up')); setIcon('#b-gam img', uiIcon('dice')); setIcon('#b-mrg img', uiIcon('merge')); setIcon('#b-note img', uiIcon('book')); setIcon('#abx img', unitIcon('abx'));
 
 const canvas = $<HTMLCanvasElement>('#cv');
 const g = canvas.getContext('2d')!;
 const save = loadSave();
 const ZONE_FOE = ['', 'cold', 'pollen', 'bact'];
+
 let sim: Sim | null = null;
 let view: View = newView();
 let L: Layout = computeLayout(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1, 48, 100);
 let speed = save.speed === 2 ? 2 : 1, userPaused = false, pendingStart = false, deskTurn = 0, overAt = 0, lastWarn = 0, bannerTimer = 0, tickUntil = 0;
-let cardKey = '', cardMode = '', coachKey = '';
+let cardKey = '', cardMode = '', coachKey = '', mythDirty = true, lastCoins = 0, coinBumpUntil = 0;
 let runSeen = new Set<string>();
 /** A press on a unit becomes a tap on release, or a drag once the pointer travels DRAG_PX css pixels. */
 interface Press { id: number; from: number; cx: number; cy: number; x: number; y: number; drag: boolean }
@@ -57,6 +65,21 @@ const DRAG_PX = 6;
 let press: Press | null = null;
 const tickQ: { html: string; cls: string }[] = [];
 setMuted(save.muted);
+
+// Mythic bar: one icon per recipe on the left. It lights up when all three ingredients are on the board; a tap summons.
+const myth = $('#myth');
+myth.innerHTML = RECIPES.map(r => `<button class='mx' title='${UNIT[r.id].name}'><img alt='' src='${unitIcon(r.id)}'><span class='pips'>${r.needs.map(() => '<i></i>').join('')}</span><em>소환!</em></button>`).join('');
+const mythBtns = Array.from(myth.querySelectorAll<HTMLButtonElement>('.mx'));
+const mythReady: boolean[] = RECIPES.map(() => false);
+const gxBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.gx'));
+
+function placeMyth(): void {
+  const h = myth.offsetHeight;
+  let left: number, top: number;
+  if (L.wide) { left = Math.max(6, Math.round(L.mx * L.u)); top = Math.round((L.my + MAP_H + 8) * L.u); }
+  else { left = 6; top = Math.max(Math.round(L.top * L.u) + 30, Math.round((L.oy + 36) * L.u - h)); }
+  myth.style.left = left + 'px'; myth.style.top = top + 'px';
+}
 
 function resize(): void {
   const dpr = window.devicePixelRatio || 1;
@@ -67,6 +90,7 @@ function resize(): void {
   app.classList.toggle('wide', L.wide);
   view.motes = [];
   placeCellAct();
+  placeMyth();
 }
 window.addEventListener('resize', resize);
 
@@ -85,6 +109,7 @@ function mergeAll(): void {
   if (!sim) return;
   for (let i = 0; i < sim.cells.length; i++) { const c = sim.cells[i]; if (c && c.n === 3 && UNIT[c.id].tier < 3) merge(sim, i); }
 }
+
 /** Merge and sell buttons float next to the selected cell. */
 function placeCellAct(): void {
   const box = $('#cellact'), c = sim && view.sel >= 0 ? sim.cells[view.sel] : null;
@@ -97,6 +122,7 @@ function placeCellAct(): void {
   $('#ca-merge').classList.toggle('hidden', !(c.n === 3 && u.tier < 3));
   setText('ca-sell', '판매 +' + TIER_SELL[u.tier]);
 }
+
 function showCard(html: string): void {
   const c = $('#card');
   c.innerHTML = html + `<button class='x' aria-label='닫기'>×</button>`;
@@ -113,6 +139,110 @@ function refreshSel(): void {
   if (key !== cardKey) { cardKey = key; cardMode = 'unit'; showCard(unitInfo(UNIT[c.id], c.n)); }
   placeCellAct();
 }
+
+// One-time explanations: a small bubble next to the thing it explains, once per save, never pausing the game.
+let tipTimer = 0, tipOn = '';
+function hideTip(): void { $('#tip').className = ''; tipOn = ''; window.clearTimeout(tipTimer); }
+function tip(key: string, html: string, at: HTMLElement | { x: number; y: number }, side: 'right' | 'up'): boolean {
+  if (tipOn || save.tips.includes(key) || modalOpen() || view.intro) return false;
+  save.tips.push(key); store(save);
+  const el = $('#tip');
+  el.innerHTML = html; el.className = 'show ' + side; tipOn = key;
+  const r = at instanceof HTMLElement ? at.getBoundingClientRect() : { left: at.x, right: at.x, top: at.y, width: 0, height: 0 };
+  const w = el.offsetWidth, h = el.offsetHeight, vw = app.clientWidth;
+  if (side === 'right') { el.style.left = Math.round(r.right + 10) + 'px'; el.style.top = Math.round(r.top + r.height / 2 - h / 2) + 'px'; }
+  else {
+    const cx = r.left + r.width / 2, left = Math.max(8, Math.min(vw - w - 8, cx - w / 2));
+    el.style.left = Math.round(left) + 'px'; el.style.top = Math.round(r.top - h - 10) + 'px'; el.style.setProperty('--ax', Math.round(cx - left) + 'px');
+  }
+  sfx('ready');
+  tipTimer = window.setTimeout(hideTip, 5600);
+  return true;
+}
+$('#tip').addEventListener('click', hideTip);
+
+function tips(s: Sim): void {
+  if (tipOn || view.intro || s.over || s.wave === 0) return;
+  const mi = s.cells.findIndex(c => !!c && c.n === 3 && UNIT[c.id].tier < 3);
+  if (mi >= 0) {
+    const p = cellCenter(mi);
+    if (tip('merge', '같은 유닛 3개 → <b>합성</b>하면 윗등급이 무작위로 나온다. 아래 <b>합성</b> 버튼은 한 번에 모두', { x: (L.ox + p.x) * L.u, y: (L.oy + p.y - 12) * L.u }, 'up')) return;
+  }
+  if (RECIPES.some(r => r.needs.some(id => count(s, id) > 0)) && tip('mythic', '<b>신화 조합</b> · 재료 유닛 3종을 하나씩 모으면 아이콘이 빛난다. 그때 누르면 소환! 아이콘을 눌러 재료를 확인', myth, 'right')) return;
+  if (s.coins > 0 && s.wave >= 2) tip('gacha', '<b>뽑기</b> · 취재 코인으로 희귀·영웅·전설을 확률로 뽑는다', $('#b-gam'), 'up');
+}
+
+function updateMyth(s: Sim): void {
+  RECIPES.forEach((r, i) => {
+    const b = mythBtns[i], pips = b.querySelectorAll('.pips i'), ready = !s.over && canCraft(s, r);
+    let have = 0;
+    r.needs.forEach((id, k) => { const on = count(s, id) > 0; if (on) have++; pips[k].classList.toggle('on', on); });
+    b.classList.toggle('some', have > 0);
+    b.classList.toggle('ready', ready);
+    if (ready && !mythReady[i]) {
+      sfx('ready');
+      ticker(`<b>신화 조합 가능</b>${UNIT[r.id].name} · 왼쪽 아이콘을 누르자`);
+      tip('mythReady', '재료가 다 모였다! <b>눌러서 신화 소환</b>', b, 'right');
+    }
+    mythReady[i] = ready;
+  });
+}
+mythBtns.forEach((b, i) => b.addEventListener('click', () => {
+  unlockAudio();
+  const s = sim, r = RECIPES[i];
+  if (!s || s.over) return;
+  hideTip();
+  if (canCraft(s, r)) { clearSel(); closeGacha(); craft(s, r.id); return; }
+  clearSel(); cardMode = 'recipe'; cardKey = 'r' + r.id; showCard(recipeInfo(r, s)); sfx('click');
+}));
+
+// Probability gacha: three buttons at fixed odds, one tap rolls, the game keeps running underneath.
+let rolling = false;
+function gachaOpen(): boolean { return !$('#gacha').classList.contains('hidden'); }
+function renderGacha(): void {
+  const s = sim;
+  if (!s) return;
+  setText('gcn', String(s.coins));
+  GACHA.forEach((o, i) => {
+    const b = gxBtns[i], st = save.gacha[o.tier] || { n: 0, ok: 0 }, rec = b.querySelector('.rec')!, txt = st.n ? `내 기록 ${st.ok}/${st.n}` : '첫 도전';
+    b.disabled = s.coins < o.cost || s.over > 0;
+    if (rec.textContent !== txt) rec.textContent = txt;
+  });
+}
+function openGacha(): void {
+  if (!sim || sim.over) return;
+  clearSel(); hideTip();
+  $('#gacha').classList.remove('hidden'); $('#bottom').classList.add('gopen');
+  renderGacha(); sfx('click');
+}
+function closeGacha(): void { $('#gacha').classList.add('hidden'); $('#bottom').classList.remove('gopen'); }
+function roll(i: number): void {
+  const s = sim, o = GACHA[i], b = gxBtns[i];
+  if (!s || s.over || rolling || !o) return;
+  if (s.coins < o.cost) { sfx('bad'); ticker('취재 코인이 부족하다. 데스크 콜·정예·보스로 얻는다', 'bad'); return; }
+  rolling = true;
+  gxBtns.forEach(x => x.classList.add('busy'));
+  b.classList.remove('win', 'lose'); b.classList.add('rolling');
+  sfx('gRoll', o.tier);
+  window.setTimeout(() => {
+    b.classList.remove('rolling'); gxBtns.forEach(x => x.classList.remove('busy')); rolling = false;
+    if (sim !== s) return;
+    const r = gamble(s, o.tier);
+    const st = save.gacha[o.tier] || { n: 0, ok: 0 };
+    st.n++; if (r.ok) st.ok++;
+    save.gacha[o.tier] = st; store(save);
+    b.querySelector('.stamp')!.innerHTML = r.ok ? `<b>성공!</b><small>${r.placed ? UNIT[r.id].name : '자리가 없어 골드로'}</small>` : '<b>꽝</b>';
+    b.classList.add(r.ok ? 'win' : 'lose');
+    window.setTimeout(() => b.classList.remove('win', 'lose'), 900);
+    sfx(r.ok ? 'gWin' : 'gLose', o.tier);
+    if (r.ok && o.tier >= 3) banner(TIER_NAME[o.tier] + ' 획득!', UNIT[r.id].name, 'legend');
+    renderGacha();
+  }, 560);
+}
+gxBtns.forEach((b, i) => b.addEventListener('click', () => { unlockAudio(); roll(i); }));
+
+function skipIntro(): void { const it = view.intro; if (!it || (it.kind === 'mythic' && it.t < 0.5)) return; it.t = it.d; }
+
 function tap(x: number, y: number): void {
   if (!sim || sim.over) return;
   const ci = cellAt(x, y);
@@ -129,14 +259,17 @@ function tap(x: number, y: number): void {
   cardKey = '';
   if (view.sel < 0) clearSel(); else refreshSel();
 }
+
 function boardAt(ev: PointerEvent): { x: number; y: number } {
   const r = canvas.getBoundingClientRect();
   return { x: ((ev.clientX - r.left) / r.width) * L.vw - L.ox, y: ((ev.clientY - r.top) / r.height) * L.vh - L.oy };
 }
+
 canvas.addEventListener('pointerdown', ev => {
   unlockAudio();
-  if (view.intro) { view.intro.t = view.intro.d; return; }
+  if (view.intro) { skipIntro(); return; }
   if (ev.button !== 0 || press) return;
+  hideTip();
   const p = boardAt(ev), ci = cellAt(p.x, p.y);
   // Pressing a unit waits for release (tap) or movement (drag). Everything else is a tap right away.
   if (sim && !sim.over && ci >= 0 && sim.cells[ci]) {
@@ -178,12 +311,12 @@ function doSummon(): void {
 function doAbx(): void { if (sim && abxReady(sim)) useAbx(sim); }
 function bind(id: string, fn: () => void): void { $('#' + id).addEventListener('click', () => { unlockAudio(); fn(); }); }
 bind('b-sum', doSummon);
-bind('b-gam', () => { if (sim && !sim.over) showGamble(sim); });
-bind('b-up', () => { if (sim && !sim.over) showUpgrade(sim); });
-bind('b-rec', () => { if (sim && !sim.over) showRecipes(sim, save); });
-bind('b-note', () => showNotebook(save, () => undefined));
+bind('b-gam', () => { if (gachaOpen()) closeGacha(); else openGacha(); });
+bind('gx-x', closeGacha);
+bind('b-up', () => { if (sim && !sim.over) { closeGacha(); showUpgrade(sim); } });
+bind('b-mrg', () => { if (sim && !sim.over) mergeAll(); });
+bind('b-note', () => { closeGacha(); showNotebook(save, () => undefined); });
 bind('abx', doAbx);
-bind('coach', () => { if ($('#coach').classList.contains('act')) mergeAll(); });
 bind('ca-merge', () => { if (sim && view.sel >= 0 && merge(sim, view.sel)) clearSel(); });
 bind('ca-sell', () => { if (sim && view.sel >= 0 && sell(sim, view.sel)) clearSel(); });
 bind('spd', () => { speed = speed === 1 ? 2 : 1; save.speed = speed; store(save); });
@@ -191,11 +324,13 @@ bind('snd', () => { save.muted = !save.muted; setMuted(save.muted); store(save);
 bind('pau', () => { userPaused = !userPaused; });
 window.addEventListener('keydown', e => {
   if (!sim || modalOpen()) return;
-  if (view.intro) { view.intro.t = view.intro.d; return; }
+  if (view.intro) { skipIntro(); return; }
   if (e.code === 'Space' || e.key === 's') { e.preventDefault(); unlockAudio(); doSummon(); }
   else if (e.key === 'm') mergeAll();
   else if (e.key === 'a') doAbx();
-  else if (e.key === 'Escape') clearSel();
+  else if (e.key === 'g') { unlockAudio(); if (gachaOpen()) closeGacha(); else openGacha(); }
+  else if (gachaOpen() && e.key >= '1' && e.key <= String(GACHA.length)) { unlockAudio(); roll(Number(e.key) - 1); }
+  else if (e.key === 'Escape') { if (gachaOpen()) closeGacha(); else clearSel(); }
 });
 
 function onEvent(ev: Ev): void {
@@ -219,9 +354,11 @@ function onEvent(ev: Ev): void {
     case 'summon': case 'merge': case 'mythic':
       if (addOnce(save.seenUnits, ev.id)) { store(save); ticker(`<b>새 유닛</b>${UNIT[ev.id].name} · ${UNIT[ev.id].plain}`); }
       else if (ev.gift) ticker(`<b>획득</b>${UNIT[ev.id].name}`);
+      if (ev.t === 'mythic') { const r = RECIPES.find(x => x.id === ev.id); if (r && addOnce(save.recipes, r.id)) { store(save); ticker(`<b>관계 발견</b>${r.link}`); } }
+      mythDirty = true;
       refreshSel();
       break;
-    case 'sell': case 'move': refreshSel(); break;
+    case 'sell': case 'move': mythDirty = true; refreshSel(); break;
     case 'wave':
       if (!ev.boss && (ev.n - 1) % 5 !== 0) banner('WAVE ' + ev.n);
       if (ev.n >= 15 && addOnce(save.links, 'trigger')) store(save);
@@ -240,7 +377,7 @@ function onEvent(ev: Ev): void {
       if (ev.ok) ticker(`<b>투여</b>세균 ${ev.n}마리에 적중`);
       else ticker(`<b>오남용 ${ev.misuse}/3</b>세균이 없는데 항생제를 썼다. 바이러스에는 듣지 않는다`, 'bad');
       break;
-    case 'over': overAt = performance.now(); clearSel(); break;
+    case 'over': overAt = performance.now(); clearSel(); closeGacha(); hideTip(); mythDirty = true; break;
   }
 }
 
@@ -261,16 +398,15 @@ function openNeed(s: Sim): void {
 }
 
 function coach(s: Sim): void {
-  let html = '', act = false;
-  if (!view.intro && cardMode === '') {
-    if (s.cells.some(c => !!c && c.n === 3 && UNIT[c.id].tier < 3)) { html = '▲ 모두 합성'; act = true; }
-    else if (s.summons === 0) html = '아래 <b>소환</b>을 눌러 유닛을 뽑자';
+  let html = '';
+  if (!view.intro && cardMode === '' && !gachaOpen() && !tipOn) {
+    if (s.summons === 0) html = '아래 <b>소환</b>을 눌러 유닛을 뽑자';
     else if (s.wave <= 2) html = '유닛이나 적을 <b>누르면</b> 상성이 보인다';
-    else if (s.wave <= 4) html = '데스크 콜을 맞히면 코인으로 <b>뽑기</b>';
   }
-  if (html !== coachKey) { coachKey = html; const c = $('#coach'); c.innerHTML = html; c.classList.toggle('act', act); }
+  if (html !== coachKey) { coachKey = html; $('#coach').innerHTML = html; }
 }
-function hud(s: Sim): void {
+
+function hud(s: Sim, now: number): void {
   const w = WAVES[Math.max(0, s.wave - 1)], bossOn = !!w.boss && s.bossAlive && s.wave > 0;
   setText('wv', s.wave ? 'W' + s.wave : '진입');
   setText('zn', bossOn ? '보스 ' + Math.max(0, Math.ceil(s.waveDur - s.waveT)) + '초' : ZONES[Math.floor(Math.max(0, s.wave - 1) / 5)].name);
@@ -288,6 +424,14 @@ function hud(s: Sim): void {
   sb.classList.toggle('pulse', s.summons === 0);
   $('#b-gam').classList.toggle('glow', s.coins > 0);
   $('#gdw').classList.toggle('bump', view.goldBump > 0);
+  if (s.coins > lastCoins) coinBumpUntil = now + 320;
+  lastCoins = s.coins;
+  $('#cnw').classList.toggle('bump', now < coinBumpUntil);
+  const nm = s.cells.filter(c => !!c && c.n === 3 && UNIT[c.id].tier < 3).length;
+  $('#b-mrg').classList.toggle('hot', nm > 0);
+  $('#mrgn').classList.toggle('hidden', nm === 0);
+  setText('mrgn', String(nm));
+  if (gachaOpen()) renderGacha();
   const hasAbx = count(s, 'abx') > 0, mis = $('#mis');
   mis.classList.toggle('hidden', !hasAbx && s.misuse === 0);
   setText('mis', '오남용 ' + '●'.repeat(s.misuse) + '○'.repeat(3 - s.misuse));
@@ -301,12 +445,15 @@ function hud(s: Sim): void {
 
 function startRun(): void {
   sim = newSim((Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0);
-  view = newView(); deskTurn = 0; userPaused = false; overAt = 0; runSeen = new Set(); tickQ.length = 0;
-  clearSel();
+  view = newView(); deskTurn = 0; userPaused = false; overAt = 0; runSeen = new Set(); tickQ.length = 0; lastCoins = sim.coins;
+  clearSel(); closeGacha(); hideTip();
+  mythReady.fill(false);
+  myth.classList.remove('hidden'); placeMyth(); updateMyth(sim);
   pendingStart = true;
   view.intro = { kind: 'run', t: 0, d: 3.4, z: 0, id: '' };
 }
-function title(): void { showTitle(save, startRun, () => showNotebook(save, title)); }
+
+function title(): void { myth.classList.add('hidden'); showTitle(save, startRun, () => showNotebook(save, title)); }
 
 let last = performance.now(), slowT = 0;
 function frame(now: number): void {
@@ -331,9 +478,10 @@ function frame(now: number): void {
     }
     for (const ev of s.events) { feed(view, ev); onEvent(ev); }
     s.events.length = 0;
-    hud(s);
+    if (mythDirty) { mythDirty = false; updateMyth(s); }
+    hud(s, now);
     slowT += real;
-    if (slowT > 0.25) { slowT = 0; coach(s); if (view.sel >= 0) refreshSel(); }
+    if (slowT > 0.25) { slowT = 0; coach(s); tips(s); updateMyth(s); if (view.sel >= 0) refreshSel(); }
   }
   if (now > tickUntil) {
     const el = $('#ticker'), n = tickQ.shift();
@@ -346,5 +494,9 @@ function frame(now: number): void {
 resize();
 title();
 requestAnimationFrame(frame);
+
 // Debug hook for smoke tests.
-(window as unknown as Record<string, unknown>).__bd = { sim: () => sim, view: () => view, layout: () => L, save, tick, summon: doSummon, mergeAll, abx: doAbx, unitIcon, enemyIcon, mapSprite };
+(window as unknown as Record<string, unknown>).__bd = {
+  sim: () => sim, view: () => view, layout: () => L, save, tick, summon: doSummon, mergeAll, abx: doAbx, unitIcon, enemyIcon, mapSprite,
+  roll, openGacha, craft: (id: string) => (sim ? craft(sim, id) : -1), gamble: (tier: number) => (sim ? gamble(sim, tier) : null),
+};

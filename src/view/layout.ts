@@ -21,7 +21,7 @@ export function computeLayout(cssW: number, cssH: number, dpr: number, topCss: n
     oy = Math.round((top + vh - bottom) / 2 - 110);
     oy = Math.max(top - 36, Math.min(oy, vh - 187 - bottom));
     mx = Math.max(4, Math.floor((ox - MAP_W) / 2));
-    my = Math.max(top + 2, Math.floor((vh - MAP_H) / 2) - 8);
+    my = top + 2; // map in the top-left gutter, the mythic bar goes under it
   } else {
     oy = Math.max(top - 10, vh - 187 - bottom);
     mx = Math.floor((vw - MAP_W) / 2);

@@ -1,5 +1,5 @@
 // Pure game simulation (no DOM). The view reads state and drains sim.events for effects.
-import { ENEMY, POOL, RECIPES, TIER_SELL, TUNE, UNIT, WAVES, type EnemyDef, type Recipe, type UnitDef } from '../data/defs';
+import { ENEMY, GACHA, POOL, RECIPES, TIER_SELL, TUNE, UNIT, WAVES, type EnemyDef, type Recipe, type UnitDef } from '../data/defs';
 
 export const W = 180, H = 196;
 export const COLS = 5, ROWS = 4, CELL = 24, GX = 30, GY = 62;
@@ -43,7 +43,7 @@ export function newSim(seed: number): Sim {
   return {
     rnd: rng(seed), t: 0, wave: 0, waveT: 0, waveDur: 0, queue: [],
     cells: new Array<Cell | null>(COLS * ROWS).fill(null), enemies: [],
-    gold: 120, coins: 1, summons: 0, up: { struct: 0, immune: 0, med: 0 },
+    gold: 120, coins: 2, summons: 0, up: { struct: 0, immune: 0, med: 0 },
     capPenalty: 0, over: 0, overWhy: '', kills: 0, combo: 0, comboT: 0, bestCombo: 0,
     misuse: 0, misuseTotal: 0, abxCd: 0, bossBuff: 1, bossAlive: false, graceT: 0, complication: 0,
     events: [], pendingWrong: [], need: '', needBoss: '', streak: 0, uid: 1,
@@ -133,12 +133,14 @@ export function craft(sim: Sim, rid: string): number {
   const r = RECIPES.find(x => x.id === rid);
   if (!r || !canCraft(sim, r)) return -1;
   let slot = -1;
+  const from: number[][] = [];
   for (const id of r.needs) {
-    const i = sim.cells.findIndex(c => !!c && c.id === id), c = sim.cells[i]!;
+    const i = sim.cells.findIndex(c => !!c && c.id === id), c = sim.cells[i]!, p = cellCenter(i);
+    from.push([p.x, p.y]);
     c.n--; if (c.n <= 0) { sim.cells[i] = null; if (slot < 0) slot = i; }
   }
   const at = place(sim, r.id, slot);
-  sim.events.push({ t: 'mythic', cell: at, id: r.id, tier: 4 });
+  sim.events.push({ t: 'mythic', cell: at, id: r.id, tier: 4, from });
   return at;
 }
 export function upgrade(sim: Sim, fam: UpFam): boolean {
@@ -148,16 +150,17 @@ export function upgrade(sim: Sim, fam: UpFam): boolean {
   sim.events.push({ t: 'upgrade', fam });
   return true;
 }
-export function gamble(sim: Sim, p: number): { ok: boolean; id: string; placed: boolean } {
-  if (sim.coins < 1) return { ok: false, id: '', placed: false };
-  sim.coins--;
-  if (sim.rnd() >= p) { sim.gold += 15; sim.events.push({ t: 'gamble', ok: false }); return { ok: false, id: '', placed: false }; }
-  const tier = sim.rnd() < 0.2 ? 3 : 2, id = pick(sim, tier), cell = place(sim, id);
-  if (cell < 0) sim.gold += 100; else sim.events.push({ t: 'summon', cell, id, tier, gift: true });
-  sim.events.push({ t: 'gamble', ok: true, id });
+/** Gacha roll for one tier at the odds in GACHA. Coins are paid either way; a miss gives nothing. */
+export function gamble(sim: Sim, tier: number): { ok: boolean; id: string; placed: boolean } {
+  const o = GACHA.find(x => x.tier === tier);
+  if (!o || sim.over || sim.coins < o.cost) return { ok: false, id: '', placed: false };
+  sim.coins -= o.cost;
+  if (sim.rnd() >= o.p) { sim.events.push({ t: 'gamble', tier, ok: false }); return { ok: false, id: '', placed: false }; }
+  const id = pick(sim, tier), cell = place(sim, id);
+  if (cell < 0) sim.gold += TIER_SELL[tier] * 2; else sim.events.push({ t: 'summon', cell, id, tier, gift: true });
+  sim.events.push({ t: 'gamble', tier, ok: true, id, placed: cell >= 0 });
   return { ok: true, id, placed: cell >= 0 };
 }
-
 function hpScale(w: number): number { return TUNE.hp * Math.pow(TUNE.grow, Math.max(0, w - 1)); }
 export function spawn(sim: Sim, id: string, label = '', cardId = '', s = 0): Enemy | null {
   const def = ENEMY[id];
@@ -215,7 +218,7 @@ function die(sim: Sim, e: Enemy): void {
     sim.coins += 2; sim.bossAlive = false; sim.graceT = 0; sim.capPenalty = 0;
     if (e.def.id === 'bossFlu') sim.complication = sim.waveT > 35 ? 1 : -1;
   }
-  if (e.def.id === 'wrong') sim.coins += 1;
+  if (e.def.elite) sim.coins += 1; // elites (dust storm, resistant bacteria, wrong-answer monsters) pay a gacha coin
   sim.events.push({ t: 'kill', uid: e.uid, x: e.x, y: e.y, id: e.def.id, kind: e.def.kind, gold: e.def.gold, boss: e.def.boss, elite: e.def.elite, combo: sim.combo, cardId: e.cardId, r: e.def.r });
 }
 function hurt(sim: Sim, e: Enemy, raw: number, u: UnitDef | null, m: number, crit: boolean, ctx: Ctx): void {
@@ -227,7 +230,7 @@ function hurt(sim: Sim, e: Enemy, raw: number, u: UnitDef | null, m: number, cri
   if (crit) d *= 2;
   d = Math.max(1, Math.round(d));
   e.hp -= d; e.flash = 0.09;
-  sim.events.push({ t: 'hit', uid: e.uid, x: e.x, y: e.y, d, eff: m >= 1.5 ? 2 : 1, crit, boss: e.def.boss });
+  sim.events.push({ t: 'hit', uid: e.uid, x: e.x, y: e.y, d, eff: m >= 1.5 ? 2 : 1, crit, boss: e.def.boss, z: u ? u.tier : 3 });
   if (u && u.execute > 0 && !e.def.boss && !e.def.elite && e.hp > 0 && e.hp / e.max < u.execute) { e.hp = 0; sim.events.push({ t: 'eat', x: e.x, y: e.y }); }
   if (e.hp <= 0) die(sim, e);
 }

@@ -1,6 +1,7 @@
 // Code-drawn pixel sprites (same approach as the reporter RPG: no image files, shared outline rule).
-import { ellipse, hash2, hex, makeCanvas, mix, px, rect, shade, type Ctx } from '../art/pixel';
-import { ZONES, type ZoneDef } from '../data/defs';
+import { ellipse, hash2, hex, makeCanvas, mix, outline, px, rect, shade, type Ctx } from '../art/pixel';
+import { UNIT, ZONES, type ZoneDef } from '../data/defs';
+import { TIER_LOOK } from './tiers';
 import { COLS, PH, PW, PX0, PY0, ROWS, cellCenter } from '../core/sim';
 import { MAP_H, MAP_W, type Layout } from './layout';
 
@@ -203,16 +204,49 @@ const ENEMY_PAINT: Record<string, EnemyPaint> = {
 
 const cache = new Map<string, HTMLCanvasElement>();
 export const US = 20;
+/** Feet line of every unit sprite, from the canvas top. Draw a unit at (-floor(width / 2), -UNIT_FEET) from its feet. */
+export const UNIT_FEET = 20;
+const WING = 8;
 
+/** Mythic wings, painted on their own layer behind the body (frame 0 up, frame 1 down). */
+function wings(g: Ctx, f: number): void {
+  const lift = f ? 1 : -1;
+  for (const d of [-1, 1]) {
+    const cx = 9 + d * 10, cy = 6 + lift;
+    ellipse(g, cx, cy + 1, 5, 3, '#f2a6c2');
+    ellipse(g, cx, cy, 5, 3, '#fbd3e2');
+    ellipse(g, cx + d, cy - 1, 3, 2, '#fff4f8');
+    for (let k = 0; k < 3; k++) rect(g, cx - 3 + k * 2, cy + 2 + (k === 1 ? 1 : 0), 2, 2, '#f2a6c2');
+    px(g, cx + d * 5, cy - 2 - lift, '#ffffff');
+  }
+}
+
+/** Unit sprite. The tier decides the extras baked in: a coloured rim from hero up, wings for mythic. */
 export function unitSprite(id: string, f: number): HTMLCanvasElement {
   const key = 'u' + id + f;
   let c = cache.get(key);
   if (!c) {
-    const m = makeCanvas(US, US);
-    m.g.translate(1, 1);
-    (UNIT_PAINT[id] || UNIT_PAINT.hair)(m.g, f);
-    m.g.setTransform(1, 0, 0, 1, 0, 0);
-    softOutline(m.c);
+    const T = TIER_LOOK[UNIT[id] ? UNIT[id].tier : 0], wx = T.wings ? WING : 0, w = US + 3 + 2 * wx, h = US + 3;
+    const m = makeCanvas(w, h);
+    if (T.wings) { const wl = makeCanvas(w, h); wl.g.translate(2 + wx, 2); wings(wl.g, f); softOutline(wl.c); m.g.drawImage(wl.c, 0, 0); }
+    const b = makeCanvas(w, h);
+    b.g.translate(2 + wx, 2);
+    (UNIT_PAINT[id] || UNIT_PAINT.hair)(b.g, f);
+    softOutline(b.c);
+    m.g.drawImage(b.c, 0, 0);
+    if (T.rim) outline(m.c, T.rim);
+    c = m.c; cache.set(key, c);
+  }
+  return c;
+}
+
+/** White silhouette of a unit, for attack flashes and the shine sweep. */
+export function unitFlash(id: string, f: number): HTMLCanvasElement {
+  const key = 'uw' + id + f;
+  let c = cache.get(key);
+  if (!c) {
+    const src = unitSprite(id, f), m = makeCanvas(src.width, src.height);
+    m.g.drawImage(src, 0, 0); m.g.globalCompositeOperation = 'source-in'; m.g.fillStyle = '#ffffff'; m.g.fillRect(0, 0, src.width, src.height);
     c = m.c; cache.set(key, c);
   }
   return c;
@@ -359,6 +393,7 @@ const ICON_PAINT: Record<string, (g: Ctx) => void> = {
   up: g => { rect(g, 5, 1, 2, 1, '#ffe27a'); rect(g, 4, 2, 4, 1, '#ffe27a'); rect(g, 3, 3, 6, 1, '#ffe27a'); rect(g, 2, 4, 8, 1, '#ffe27a'); rect(g, 4, 5, 4, 6, '#f2c14e'); rect(g, 4, 5, 1, 6, '#ffe27a'); },
   dice: g => { rr(g, 1, 1, 10, 10, '#fff6ee'); rect(g, 1, 9, 10, 2, '#d9cfc4'); for (const [x, y] of [[3, 3], [8, 3], [5, 5], [3, 8], [8, 8]]) rect(g, x, y, 2, 2, '#e0475a'); },
   star: g => { rect(g, 5, 0, 2, 12, '#ff9fb0'); rect(g, 0, 5, 12, 2, '#ff9fb0'); rect(g, 3, 3, 6, 6, '#ffc2cc'); rect(g, 4, 2, 4, 8, '#ffc2cc'); rect(g, 2, 4, 8, 4, '#ffc2cc'); rect(g, 5, 5, 2, 2, '#ffffff'); },
+  merge: g => { rect(g, 0, 8, 3, 3, '#b9c0cc'); rect(g, 9, 8, 3, 3, '#b9c0cc'); rect(g, 4, 8, 4, 3, '#6fb3f2'); rect(g, 5, 0, 2, 1, '#ffe27a'); rect(g, 4, 1, 4, 1, '#ffe27a'); rect(g, 3, 2, 6, 1, '#ffe27a'); rect(g, 5, 3, 2, 4, '#f2c14e'); rect(g, 5, 3, 1, 4, '#ffe27a'); },
   book: g => { rr(g, 1, 1, 10, 11, '#7fdcca'); rect(g, 1, 2, 2, 9, '#3f9c8c'); rect(g, 5, 4, 4, 1, '#17302b'); rect(g, 5, 6, 4, 1, '#17302b'); rect(g, 5, 8, 3, 1, '#17302b'); },
 };
 export function uiIcon(name: string): string {

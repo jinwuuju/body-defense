@@ -7,11 +7,13 @@ export interface Save {
   seenUnits: string[]; seenEnemies: string[]; recipes: string[]; links: string[];
   wrong: Record<string, number>; card: Record<string, { ok: number; no: number }>;
   articles: Article[]; muted: boolean; speed: number;
+  /** one-time on-screen explanations already shown */ tips: string[];
+  /** gacha record per tier across runs: tries and hits */ gacha: Record<string, { n: number; ok: number }>;
 }
 const KEY = 'body-defense.v1';
 
 export function loadSave(): Save {
-  const base: Save = { v: 1, runs: 0, best: 0, wins: 0, xp: 0, seenUnits: [], seenEnemies: [], recipes: [], links: [], wrong: {}, card: {}, articles: [], muted: false, speed: 1 };
+  const base: Save = { v: 1, runs: 0, best: 0, wins: 0, xp: 0, seenUnits: [], seenEnemies: [], recipes: [], links: [], wrong: {}, card: {}, articles: [], muted: false, speed: 1, tips: [], gacha: {} };
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) return { ...base, ...(JSON.parse(raw) as Partial<Save>) };

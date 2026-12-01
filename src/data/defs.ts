@@ -11,6 +11,10 @@ export const TUNE = { hp: 1.3, grow: 1.26, cnt: 1.7 };
 export const TIER_NAME = ['일반', '희귀', '영웅', '전설', '신화'];
 export const TIER_COLOR = ['#b9c0cc', '#6fb3f2', '#b98cf5', '#f6c453', '#ff7a8a'];
 export const TIER_SELL = [8, 20, 50, 120, 300];
+
+// Probability gacha in the style of random-defense games: pay coins, roll once at the shown odds. Balance knobs.
+export interface GachaOpt { tier: number; p: number; cost: number; }
+export const GACHA: GachaOpt[] = [{ tier: 1, p: 0.6, cost: 1 }, { tier: 2, p: 0.2, cost: 1 }, { tier: 3, p: 0.1, cost: 2 }];
 export const FAM_NAME: Record<Fam, string> = { struct: '구조·생리', immune: '면역', prevent: '예방', med: '의료' };
 
 export interface UnitDef {

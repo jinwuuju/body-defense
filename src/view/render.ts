@@ -1,99 +1,157 @@
-// Canvas renderer and game feel: per-unit attack effects, hit flash, hit-stop, shake, numbers, particles, intros.
+// Canvas renderer and game feel: tier looks, per-unit attack effects, hit flash, hit-stop, shake, numbers, particles, cut-ins.
 import { pixelText, textWidth, type Ctx } from '../art/pixel';
-import { ENEMY, QUIPS, TIER_COLOR, TIER_NAME, UNIT, ZONES } from '../data/defs';
+import { ENEMY, QUIPS, RECIPES, TIER_COLOR, TIER_NAME, UNIT, ZONES } from '../data/defs';
 import { COLS, LOOP, PX0, PX1, PY0, PY1, ROWS, capOf, cellCenter, pathPos, type Ev, type Sim } from '../core/sim';
 import { MAP_H, MAP_W, type Layout } from './layout';
-import { MAP_ANCHOR, MAP_LABELS, MAP_PATH, US, buildScene, enemySprite, mapSprite, unitSprite } from './sprites';
+import { MAP_ANCHOR, MAP_LABELS, MAP_PATH, UNIT_FEET, buildScene, enemySprite, mapSprite, unitFlash, unitSprite } from './sprites';
+import { TIER_LOOK, auraBack, glow, halo, hue, orbs, plate, rays, sparkle } from './tiers';
 import { buzz, sfx } from './audio';
 
 interface Part { x: number; y: number; vx: number; vy: number; life: number; max: number; col: string; size: number; grav: number; line: boolean; }
 interface Float { x: number; y: number; vy: number; life: number; max: number; txt: string; col: string; size: number; kr: boolean; }
-interface Fx { k: string; x0: number; y0: number; x1: number; y1: number; t: number; d: number; col: string; n: number; }
+/** z is the tier of the unit that made the effect: it scales the landing. */
+interface Fx { k: string; x0: number; y0: number; x1: number; y1: number; t: number; d: number; col: string; n: number; z: number; }
 interface Ring { x: number; y: number; r0: number; r1: number; life: number; max: number; col: string; w: number; }
 interface Ghost { id: string; r: number; x: number; y: number; t: number; }
 interface Decal { x: number; y: number; t: number; d: number; }
 interface Mote { x: number; y: number; v: number; }
-export interface Intro { kind: 'run' | 'zone' | 'boss'; t: number; d: number; z: number; id: string; }
+export interface Intro { kind: 'run' | 'zone' | 'boss' | 'mythic'; t: number; d: number; z: number; id: string; from?: number[][]; }
 export interface View {
   t: number; shake: number; stop: number; slow: number; flash: number; flashCol: string;
   parts: Part[]; floats: Float[]; fx: Fx[]; rings: Ring[]; ghosts: Ghost[]; decals: Decal[]; motes: Mote[];
-  kick: number[][]; kdx: number[][]; kdy: number[][]; pop: number[];
+  kick: number[][]; kdx: number[][]; kdy: number[][]; pop: number[]; drop: number[]; lastStop: number;
   recoil: Map<number, number[]>; bubbles: Map<number, { text: string; t: number }>;
   sel: number; zone: number; scene: HTMLCanvasElement | null; sceneKey: string; goldBump: number; intro: Intro | null; comboPop: number;
   /** Unit being dragged: source cell, pointer in board space, and the cell under it (-1 off the grid). */
   drag: { from: number; x: number; y: number; to: number } | null;
 }
+
 export function newView(): View {
   const grid = (): number[][] => Array.from({ length: COLS * ROWS }, () => [0, 0, 0]);
   return {
     t: 0, shake: 0, stop: 0, slow: 0, flash: 0, flashCol: '#ffffff', parts: [], floats: [], fx: [], rings: [], ghosts: [], decals: [], motes: [],
-    kick: grid(), kdx: grid(), kdy: grid(), pop: new Array<number>(COLS * ROWS).fill(0), recoil: new Map(), bubbles: new Map(),
-    sel: -1, zone: 0, scene: null, sceneKey: '', goldBump: 0, intro: null, comboPop: 0, drag: null,
+    kick: grid(), kdx: grid(), kdy: grid(), pop: new Array<number>(COLS * ROWS).fill(0), drop: new Array<number>(COLS * ROWS).fill(0), lastStop: -9,
+    recoil: new Map(), bubbles: new Map(), sel: -1, zone: 0, scene: null, sceneKey: '', goldBump: 0, intro: null, comboPop: 0, drag: null,
   };
 }
-
 const KIND_COL: Record<string, string> = { dust: '#a8998a', pm: '#6d6875', pollen: '#f2cf4a', smoke: '#b3b3be', cold: '#7fcf7a', flu: '#e0607f', bact: '#58b8c8', resist: '#9a7ae0', asthma: '#e8615a', wrong: '#f7f0de' };
 const FONT = 'px system-ui, -apple-system, sans-serif';
 const TAU = Math.PI * 2;
 /** Melee units lunge at the target; everything else recoils. */
 const LUNGE: Record<string, number> = { hair: 3.5, cilia: 3, macro: 4 };
 
+const PART_CAP = 420;
+
 function ring(v: View, x: number, y: number, r0: number, r1: number, life: number, col: string, w: number): void {
-  if (v.rings.length < 70) v.rings.push({ x, y, r0, r1, life, max: life, col, w });
+  if (v.rings.length < 90) v.rings.push({ x, y, r0, r1, life, max: life, col, w });
 }
+
 function burst(v: View, x: number, y: number, n: number, col: string, speed: number, grav = 160, line = false): void {
-  for (let i = 0; i < n && v.parts.length < 300; i++) {
+  for (let i = 0; i < n && v.parts.length < PART_CAP; i++) {
     const a = Math.random() * TAU, s = speed * (0.35 + Math.random() * 0.65), life = 0.22 + Math.random() * 0.34;
     v.parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - (grav > 0 ? 20 : 0), life, max: life, col, size: Math.random() < 0.3 ? 2 : 1, grav, line });
   }
 }
+
 function coins(v: View, x: number, y: number, n: number): void {
-  for (let i = 0; i < n && v.parts.length < 300; i++) {
+  for (let i = 0; i < n && v.parts.length < PART_CAP; i++) {
     const life = 0.5 + Math.random() * 0.3;
     v.parts.push({ x, y, vx: (Math.random() - 0.5) * 50, vy: -70 - Math.random() * 50, life, max: life, col: i % 2 ? '#f1cf8b' : '#ffe9a8', size: 2, grav: 260, line: false });
   }
   v.goldBump = 0.25;
 }
+
 function text(v: View, x: number, y: number, txt: string, col: string, size: number): void {
   v.floats.push({ x, y, vy: -18, life: 0.9, max: 0.9, txt, col, size, kr: true });
 }
+
 function num(v: View, x: number, y: number, n: number, col: string, size: number): void {
   v.floats.push({ x, y, vy: -30, life: 0.6, max: 0.6, txt: String(n), col, size, kr: false });
 }
-function fx(v: View, k: string, x0: number, y0: number, x1: number, y1: number, d: number, col: string, n = 0, delay = 0): void {
-  if (v.fx.length < 200) v.fx.push({ k, x0, y0, x1, y1, t: -delay, d, col, n });
+
+function fx(v: View, k: string, x0: number, y0: number, x1: number, y1: number, d: number, col: string, n = 0, delay = 0, z = 0): void {
+  if (v.fx.length < 220) v.fx.push({ k, x0, y0, x1, y1, t: -delay, d, col, n, z });
+}
+
+/** Hit-stop is rate limited so a fast mythic does not stutter the game. */
+function hitStop(v: View, s: number): void {
+  if (s > 0 && v.t - v.lastStop > 0.28) { v.stop = Math.max(v.stop, s); v.lastStop = v.t; }
+}
+
+/** Hero and up flash at the hand when they fire. */
+function muzzle(v: View, x: number, y: number, z: number): void {
+  if (z < 2) return;
+  ring(v, x, y, 1, 3 + z * 1.5, 0.12, TIER_COLOR[z], 1);
+  burst(v, x, y, z - 1, z >= 4 ? '#ffffff' : TIER_COLOR[z], 40, 0, true);
 }
 
 function shotFx(v: View, ev: Ev): void {
-  const sx = ev.x0, sy = ev.y0 - 4, x = ev.x1, y = ev.y1;
+  const z = UNIT[ev.id] ? UNIT[ev.id].tier : 0, T = TIER_LOOK[z];
+  const sx = ev.x0, sy = ev.y0 + 9 - 12 * T.scale - T.hover, x = ev.x1, y = ev.y1;
+  muzzle(v, sx, sy, z);
   switch (ev.id) {
-    case 'hair': fx(v, 'slash', sx, sy, x, y, 0.14, '#8a5a34'); break;
-    case 'mucus': fx(v, 'glob', sx, sy, x, y, 0.2, '#bfe06a'); break;
-    case 'cilia': fx(v, 'sweep', ev.x0, ev.y0, x, y, 0.17, '#ffb3c6'); break;
-    case 'cough': fx(v, 'cone', sx, sy, x, y, 0.2, '#e3f4ff', ev.aoe); break;
-    case 'macro': fx(v, 'chomp', sx, sy, x, y, 0.18, '#c9a6ff'); break;
-    case 'neutro': fx(v, 'pellet', sx, sy, x, y, 0.08, '#ffffff'); break;
-    case 'anti': fx(v, 'ythrow', sx, sy, x, y, 0.15, '#f2c14e'); break;
-    case 'abx': fx(v, 'capsule', sx, sy, x, y, 0.15, '#ef6a6a'); break;
-    case 'avx': fx(v, 'beam', sx, sy, x, y, 0.15, '#8fb0ff'); break;
-    case 'esc': fx(v, 'conveyor', ev.x0, ev.y0, x, y, 0.32, '#ffb3c6', ev.range); break;
-    case 'memory': fx(v, 'bolt', sx, sy, x, y, 0.17, '#ffe27a'); break;
-    case 'guard': fx(v, 'slam', sx, sy, x, y, 0.26, '#8fc0ff', ev.aoe); break;
+    case 'hair': fx(v, 'slash', sx, sy, x, y, 0.14, '#8a5a34', 0, 0, z); break;
+    case 'mucus': fx(v, 'glob', sx, sy, x, y, 0.2, '#bfe06a', 0, 0, z); break;
+    case 'cilia': fx(v, 'sweep', ev.x0, ev.y0, x, y, 0.17, '#ffb3c6', 0, 0, z); break;
+    case 'cough': fx(v, 'cone', sx, sy, x, y, 0.2, '#e3f4ff', ev.aoe, 0, z); break;
+    case 'macro': fx(v, 'chomp', sx, sy, x, y, 0.18, '#c9a6ff', 0, 0, z); break;
+    case 'neutro': fx(v, 'pellet', sx, sy, x, y, 0.08, '#f3eaff', 0, 0, z); break;
+    case 'anti': fx(v, 'ythrow', sx, sy, x, y, 0.16, '#f2c14e', 0, 0, z); break;
+    case 'abx': fx(v, 'capsule', sx, sy, x, y, 0.17, '#ef6a6a', 0, 0, z); break;
+    case 'avx': fx(v, 'beam', sx, sy, x, y, 0.24, '#8fb0ff', 0, 0, z); sfx('zap'); break;
+    case 'esc':
+      fx(v, 'conveyor', ev.x0, ev.y0, x, y, 0.36, '#ffb3c6', ev.range, 0, z);
+      fx(v, 'conveyor', ev.x0, ev.y0, x, y, 0.36, '#ffffff', ev.range, 0.09, z);
+      v.shake = Math.max(v.shake, 0.8);
+      break;
+    case 'memory': fx(v, 'bolt', sx, sy, x, y, 0.2, '#ffe27a', 0, 0, z); sfx('zap'); break;
+    case 'guard': fx(v, 'slam', sx, sy, x, y, 0.24, '#8fc0ff', ev.aoe, 0, z); break;
+    // a unit without its own effect still fires something in its tier colour (docs/GUIDE.md asks for a custom one)
+    default: fx(v, 'pellet', sx, sy, x, y, 0.1, TIER_COLOR[z], 0, 0, z);
   }
 }
+
 function impact(v: View, f: Fx): void {
+  const x = f.x1, y = f.y1, z = f.z, T = TIER_LOOK[z];
   switch (f.k) {
-    case 'glob': if (v.decals.length < 40) v.decals.push({ x: f.x1, y: f.y1, t: 0, d: 1.1 }); burst(v, f.x1, f.y1, 4, '#bfe06a', 30); break;
-    case 'cone': ring(v, f.x1, f.y1, 3, f.n, 0.25, '#e3f4ff', 2); burst(v, f.x1, f.y1, 6, '#ffffff', 50, 0); break;
-    case 'ythrow': burst(v, f.x1, f.y1, 3, '#f2c14e', 30, 0); break;
-    case 'capsule': burst(v, f.x1, f.y1, 6, '#ef6a6a', 45); ring(v, f.x1, f.y1, 2, 8, 0.2, '#ffb0a8', 1); break;
-    case 'drop': burst(v, f.x1, f.y1, 9, '#ef6a6a', 60); burst(v, f.x1, f.y1, 4, '#fff6ee', 40); ring(v, f.x1, f.y1, 2, 15, 0.3, '#ffffff', 2); v.shake = Math.max(v.shake, 2.5); break;
-    case 'beam': ring(v, f.x1, f.y1, 1, 7, 0.2, f.col, 1); break;
-    case 'bolt': burst(v, f.x1, f.y1, 6, '#ffe27a', 70, 0, true); break;
-    case 'chomp': burst(v, f.x1, f.y1, 3, '#c9a6ff', 30); break;
-    case 'slash': burst(v, f.x1, f.y1, 2, '#c9a27a', 30); break;
+    case 'glob': if (v.decals.length < 40) v.decals.push({ x, y, t: 0, d: 1.1 }); burst(v, x, y, 5, '#bfe06a', 32); break;
+    case 'cone': ring(v, x, y, 3, f.n, 0.25, '#e3f4ff', 2); burst(v, x, y, 7, '#ffffff', 55, 0); break;
+    case 'ythrow': burst(v, x, y, 5, '#f2c14e', 36, 0); ring(v, x, y, 9, 2, 0.2, '#ffe9a8', 1); break;
+    case 'capsule':
+      burst(v, x, y, 9, '#ef6a6a', 62); burst(v, x, y, 5, '#fff6ee', 50, 0, true); ring(v, x, y, 2, 13, 0.24, '#ffb0a8', 2);
+      fx(v, 'star', x, y, x, y, 0.14, '#ffc8c0', 0, 0, z); sfx('boom');
+      break;
+    case 'drop':
+      burst(v, x, y, 9, '#ef6a6a', 60); burst(v, x, y, 4, '#fff6ee', 40); ring(v, x, y, 2, 15, 0.3, '#ffffff', 2);
+      fx(v, 'star', x, y, x, y, 0.14, '#ffc8c0', 0, 0, 3); v.shake = Math.max(v.shake, 2.5);
+      return;
+    case 'beam': ring(v, x, y, 1, 9, 0.2, f.col, 1.5); burst(v, x, y, 6, '#dfe8ff', 55, 0, true); break;
+    case 'bolt': burst(v, x, y, 9, '#ffe27a', 85, 0, true); ring(v, x, y, 2, 16, 0.22, '#fff3b0', 2); fx(v, 'star', x, y, x, y, 0.16, '#ffe27a', 0, 0, z); break;
+    case 'chomp': burst(v, x, y, 4, '#c9a6ff', 34); break;
+    case 'slash': burst(v, x, y, 3, '#c9a27a', 34); break;
+    case 'pellet': burst(v, x, y, z >= 2 ? 3 : 1, '#ffffff', 40, 0, true); break;
+    case 'slam':
+      ring(v, x, y, 3, 10 + f.n, 0.32, '#ffffff', 2); ring(v, x, y, 2, 6 + f.n * 0.7, 0.24, f.col, 3); burst(v, x, y, 12, '#cfe3ff', 80);
+      fx(v, 'star', x, y, x, y, 0.18, '#ffffff', 0, 0, z); sfx('boom');
+      break;
+    case 'land':
+      ring(v, x, y, 3, 8 + z * 4, 0.28, TIER_COLOR[z], z >= 3 ? 2 : 1);
+      burst(v, x, y, 3 + z * 3, z >= 3 ? '#ffffff' : TIER_COLOR[z], 30 + z * 12, 60);
+      if (z >= 3) v.shake = Math.max(v.shake, 1.5 + z);
+      sfx('land', z);
+      return;
+    case 'conveyor': case 'sweep': break;
+    default: return; // pillar, rays, star, pulse, shield: no landing
   }
+  // the higher the tier, the bigger every landing
+  if (z >= 2) ring(v, x, y, 1, 4 + z * 2.5, 0.16, TIER_COLOR[z], 1);
+  if (z >= 3) {
+    v.shake = Math.max(v.shake, T.shake);
+    if (f.k !== 'capsule' && f.k !== 'bolt' && f.k !== 'slam') fx(v, 'star', x, y, x, y, 0.12, TIER_COLOR[z], 0, 0, z);
+  }
+  hitStop(v, T.stop);
 }
+
 function deathFx(v: View, ev: Ev): void {
   const x = ev.x, y = ev.y, col = KIND_COL[ev.kind] || '#ffffff';
   switch (ev.kind) {
@@ -109,23 +167,36 @@ function deathFx(v: View, ev: Ev): void {
   }
 }
 
+/** A unit lands on the board: it drops in, squashes, and the higher the tier the bigger the show. */
+function arrive(v: View, ev: Ev): void {
+  const p = cellCenter(ev.cell), z = ev.tier as number, col = TIER_COLOR[z], T = TIER_LOOK[z], top = p.y + 9 - 20 * T.scale - T.hover, myth = ev.t === 'mythic';
+  v.drop[ev.cell] = 0.18; v.pop[ev.cell] = 0.53;
+  fx(v, 'land', p.x, p.y, p.x, p.y + 8, 0.001, col, 0, 0.18, z);
+  if (z >= 1 || ev.t !== 'summon') fx(v, 'pillar', p.x, p.y, p.x, p.y + 8, 0.28 + 0.1 * z, col, 0, 0, z);
+  if (ev.t === 'merge') {
+    for (let k = 0; k < 12 && v.parts.length < PART_CAP; k++) {
+      const a = (k / 12) * TAU;
+      v.parts.push({ x: p.x + Math.cos(a) * 18, y: p.y + Math.sin(a) * 18, vx: -Math.cos(a) * 90, vy: -Math.sin(a) * 90, life: 0.2, max: 0.2, col: k % 2 ? '#ffffff' : col, size: 1, grav: 0, line: true });
+    }
+  }
+  if (z >= 1) text(v, p.x, top - 4, TIER_NAME[z] + (z >= 3 ? '!' : ''), col, 5 + z * 1.6);
+  if (z >= 2) { fx(v, 'rays', p.x, p.y, p.x, p.y - 2, 0.5 + 0.2 * z, col, 0, 0.12, z); burst(v, p.x, p.y, 6 + z * 3, col, 55 + z * 10); }
+  if (z >= 3) {
+    if (!myth) { v.flash = 0.22; v.flashCol = col; }
+    v.shake = Math.max(v.shake, z >= 4 ? 6 : 3.5); v.stop = Math.max(v.stop, 0.09);
+    burst(v, p.x, p.y, 14, '#ffffff', 95, 0, true); buzz(z >= 4 ? 60 : 30);
+  }
+  if (!myth) sfx(ev.t, z);
+}
+
 export function feed(v: View, ev: Ev): void {
   switch (ev.t) {
-    case 'summon': case 'merge': case 'mythic': {
+    case 'summon': case 'merge': if (ev.cell >= 0) arrive(v, ev); break;
+    case 'mythic':
       if (ev.cell < 0) break;
-      const p = cellCenter(ev.cell), col = TIER_COLOR[ev.tier], big = ev.tier >= 3 || ev.t !== 'summon';
-      v.pop[ev.cell] = 0.35;
-      fx(v, 'pillar', p.x, p.y, p.x, p.y + 8, ev.tier >= 2 ? 0.45 : 0.22, col, ev.tier);
-      ring(v, p.x, p.y + 6, 4, big ? 28 : 15, 0.35, col, 2);
-      burst(v, p.x, p.y, big ? 18 : 6, col, 55);
-      if (ev.t !== 'summon') { ring(v, p.x, p.y, 2, 38, 0.5, '#ffffff', 1); burst(v, p.x, p.y, 8, '#ffffff', 80, 0, true); v.shake = Math.max(v.shake, 2); }
-      if (ev.tier >= 3) {
-        v.flash = 0.25; v.flashCol = col; v.shake = Math.max(v.shake, ev.tier >= 4 ? 6 : 3.5); v.stop = Math.max(v.stop, 0.09);
-        text(v, p.x, p.y - 16, TIER_NAME[ev.tier] + '!', col, 9); burst(v, p.x, p.y, 12, '#ffffff', 90, 0, true); buzz(30);
-      } else if (ev.tier === 2) text(v, p.x, p.y - 14, TIER_NAME[2], col, 6);
-      sfx(ev.t === 'summon' ? 'summon' : ev.t, ev.tier);
+      v.intro = { kind: 'mythic', t: 0, d: 2.3, z: v.zone, id: ev.id, from: ev.from || [] };
+      arrive(v, ev); sfx('cut'); buzz(90);
       break;
-    }
     case 'shot': {
       const dx = ev.x1 - ev.x0, dy = ev.y1 - ev.y0, len = Math.hypot(dx, dy) || 1;
       v.kick[ev.cell][ev.k] = 0.14; v.kdx[ev.cell][ev.k] = dx / len; v.kdy[ev.cell][ev.k] = dy / len;
@@ -134,9 +205,9 @@ export function feed(v: View, ev: Ev): void {
       break;
     }
     case 'hit': {
-      const strong = ev.crit || ev.eff === 2;
-      if (strong || v.floats.length < 26) num(v, ev.x + (Math.random() - 0.5) * 8, ev.y - 8, ev.d, ev.crit ? '#ff9f43' : ev.eff === 2 ? '#ffe066' : '#ffffff', ev.crit ? 2 : 1);
-      burst(v, ev.x, ev.y, ev.crit ? 5 : 1, ev.eff === 2 ? '#ffe9a8' : '#ffffff', 36, 0, ev.crit);
+      const z = Math.min(4, ev.z ?? 1), strong = ev.crit || ev.eff === 2;
+      if (strong || v.floats.length < 26) num(v, ev.x + (Math.random() - 0.5) * 8, ev.y - 8, ev.d, ev.crit ? '#ff9f43' : ev.eff === 2 ? '#ffe066' : z >= 4 ? '#ffc8dc' : '#ffffff', ev.crit ? 2 : TIER_LOOK[z].digits);
+      burst(v, ev.x, ev.y, (ev.crit ? 5 : 1) + Math.max(0, z - 1), ev.eff === 2 ? '#ffe9a8' : z >= 3 ? TIER_COLOR[z] : '#ffffff', 36 + z * 8, 0, ev.crit || z >= 3);
       if (ev.crit) { v.shake = Math.max(v.shake, ev.boss ? 2.2 : 1.3); ring(v, ev.x, ev.y, 1, 8, 0.16, '#ff9f43', 1); sfx('crit'); } else sfx('hit');
       break;
     }
@@ -150,10 +221,11 @@ export function feed(v: View, ev: Ev): void {
         v.shake = 9; v.flash = 0.4; v.flashCol = '#ffffff'; v.stop = 0.22; v.slow = 1;
         for (let i = 0; i < 6; i++) fx(v, 'boom', 0, 0, ev.x + (Math.random() - 0.5) * 30, ev.y + (Math.random() - 0.5) * 26, 0.05, KIND_COL[ev.kind] || '#ffffff', 0, 0.08 + i * 0.11);
         text(v, 90, 104, '격파!', '#ffe066', 16); sfx('bossDie'); buzz(120);
-      } else { sfx('kill', ev.combo); if (ev.elite) { v.shake = Math.max(v.shake, 3); v.stop = Math.max(v.stop, 0.05); } }
+      } else { sfx('kill', ev.combo); if (ev.elite) { v.shake = Math.max(v.shake, 3); v.stop = Math.max(v.stop, 0.05); text(v, ev.x, ev.y - 14, '코인 +1', '#7fdcca', 6); } }
       if (ev.combo >= 5) v.comboPop = 0.18;
       break;
     }
+    case 'gamble': if (ev.ok && ev.tier >= 3) text(v, 90, 96, TIER_NAME[ev.tier] + ' 획득!', TIER_COLOR[ev.tier], 13); break;
     case 'block': fx(v, 'shield', 0, 0, PX0, PY0 - 6, 0.3, '#7fdcca'); text(v, PX0 + 14, PY0 - 14, '차단', '#7fdcca', 6); sfx('block'); break;
     case 'noeff': text(v, ev.x, ev.y - 13, '무효', '#d9d2e6', 6); sfx('noeff'); break;
     case 'eat': text(v, ev.x, ev.y - 9, '꿀꺽', '#d6b8ff', 6); ring(v, ev.x, ev.y, 8, 1, 0.18, '#c9a6ff', 2); break;
@@ -162,7 +234,7 @@ export function feed(v: View, ev: Ev): void {
     case 'spawn': if (ev.boss) { v.shake = 6; v.flash = 0.3; v.flashCol = '#ff5a5a'; sfx('boss'); buzz(80); } break;
     case 'abx':
       if (ev.ok) {
-        (ev.pts as number[][]).forEach((p, i) => fx(v, 'drop', p[0] + 14, p[1] - 70, p[0], p[1], 0.22, '#ef6a6a', 0, Math.min(0.3, i * 0.03)));
+        (ev.pts as number[][]).forEach((p, i) => fx(v, 'drop', p[0] + 14, p[1] - 70, p[0], p[1], 0.22, '#ef6a6a', 0, Math.min(0.3, i * 0.03), 3));
         v.flash = 0.16; v.flashCol = '#ffb0a8'; sfx('abx');
       } else { text(v, 90, 104, '오남용!', '#ff8f84', 11); v.shake = Math.max(v.shake, 2); sfx('bad'); }
       break;
@@ -175,7 +247,6 @@ export function feed(v: View, ev: Ev): void {
     case 'over': v.shake = 6; sfx(ev.win ? 'win' : 'over'); break;
   }
 }
-
 function label(g: Ctx, x: number, y: number, txt: string, col: string, size: number, align: CanvasTextAlign = 'center'): void {
   g.font = 'bold ' + size + FONT; g.textAlign = align; g.lineJoin = 'round';
   g.lineWidth = Math.max(1.4, size / 4); g.strokeStyle = '#22151d'; g.strokeText(txt, x, y);
@@ -226,20 +297,38 @@ function lumenAnim(g: Ctx, v: View): void {
 }
 
 const OFF: number[][][] = [[], [[0, 0]], [[-5, 0], [5, 0]], [[0, -4], [-5, 2], [5, 2]]];
+
+/** Draws a unit with its feet at (x, y). flash whitens it (attack charge), shine 0..1 runs a light sweep across it. */
+function drawUnit(g: Ctx, id: string, f: number, x: number, y: number, sx: number, sy: number, flash: number, shine: number): void {
+  const spr = unitSprite(id, f), ax = Math.floor(spr.width / 2);
+  g.save();
+  g.translate(x, y); g.scale(sx, sy);
+  g.drawImage(spr, -ax, -UNIT_FEET);
+  if (flash > 0.01) { g.globalAlpha *= Math.min(1, flash); g.drawImage(unitFlash(id, f), -ax, -UNIT_FEET); }
+  else if (shine >= 0 && shine < 1) {
+    const bx = -16 + shine * 32;
+    g.beginPath(); g.moveTo(bx, -UNIT_FEET - 2); g.lineTo(bx + 6, -UNIT_FEET - 2); g.lineTo(bx - 2, 3); g.lineTo(bx - 8, 3); g.closePath(); g.clip();
+    g.globalAlpha *= 0.7; g.drawImage(unitFlash(id, f), -ax, -UNIT_FEET);
+  }
+  g.restore();
+}
+
 function drawCells(g: Ctx, sim: Sim, v: View, dt: number): void {
   const smoke = sim.enemies.some(e => e.def.kind === 'smoke');
   for (let i = 0; i < sim.cells.length; i++) {
     if (v.pop[i] > 0) v.pop[i] -= dt;
+    if (v.drop[i] > 0) v.drop[i] -= dt;
     const c = sim.cells[i], p = cellCenter(i);
     if (!c) continue;
-    const u = UNIT[c.id], col = TIER_COLOR[u.tier], ready = c.n === 3 && u.tier < 3;
+    const u = UNIT[c.id], z = u.tier, T = TIER_LOOK[z], col = TIER_COLOR[z], ready = c.n === 3 && z < 3, tt = v.t + i * 0.37;
+    const faded = !!v.drag && v.drag.from === i;
     if (ready) { g.fillStyle = 'rgba(255,226,122,' + (0.22 + 0.14 * Math.sin(v.t * 6)).toFixed(3) + ')'; g.fillRect(p.x - 11, p.y - 11, 22, 22); }
-    g.globalAlpha = 0.3; g.fillStyle = '#22151d'; oval(g, p.x, p.y + 9.5, 10.5, 3.8);
-    g.globalAlpha = 0.92; g.fillStyle = col; oval(g, p.x, p.y + 8.2, 9.5, 3.2);
-    g.globalAlpha = 0.45; g.fillStyle = '#ffffff'; oval(g, p.x, p.y + 7.5, 6.5, 1.5);
-    if (u.tier >= 3) { g.globalAlpha = 0.35 + 0.25 * Math.sin(v.t * 5 + i); g.strokeStyle = col; g.lineWidth = 1; g.beginPath(); g.ellipse(p.x, p.y + 8.2, 12, 4.6, 0, 0, TAU); g.stroke(); }
-    g.globalAlpha = 1;
-    const pop = v.pop[i] > 0 ? 1 + 0.45 * Math.sin((v.pop[i] / 0.35) * Math.PI) : 1, off = OFF[c.n], lunge = LUNGE[c.id] || 0;
+    plate(g, z, p.x, p.y + 8.2, tt, col);
+    const hover = T.hover * (0.6 + 0.4 * Math.sin(tt * 2.2)), body = p.y + 9 - 10 * T.scale - hover;
+    if (!faded) { auraBack(g, z, p.x, body, tt, col); orbs(g, z, p.x, body, tt, false); }
+    const pp = v.pop[i], pop = pp > 0 && pp <= 0.35 ? 1 + 0.45 * Math.sin((pp / 0.35) * Math.PI) : 1;
+    const dropY = v.drop[i] > 0 ? -Math.pow(v.drop[i] / 0.18, 2) * 30 : 0;
+    const off = OFF[c.n], lunge = LUNGE[c.id] || 0, shine = z >= 3 && !faded ? (tt % 2.6) / 0.42 : -1;
     for (let k = 0; k < c.n; k++) {
       const kk = v.kick[i][k];
       if (kk > 0) v.kick[i][k] = kk - dt;
@@ -256,14 +345,17 @@ function drawCells(g: Ctx, sim: Sim, v: View, dt: number): void {
       }
       if (q > 0) {
         if (lunge) { const m = Math.sin(q * Math.PI) * lunge; ix += v.kdx[i][k] * m; iy += v.kdy[i][k] * m; }
-        else { ix -= v.kdx[i][k] * 1.8 * q; iy -= v.kdy[i][k] * 1.8 * q; }
+        else { ix -= v.kdx[i][k] * (1.8 + z * 0.4) * q; iy -= v.kdy[i][k] * (1.8 + z * 0.4) * q; }
       }
-      g.save();
-      if (v.drag && v.drag.from === i) g.globalAlpha = 0.3;
-      g.translate(p.x + off[k][0] + ix, p.y + 9 + off[k][1] + iy);
-      g.scale(pop * sx * (1 + 0.2 * q), pop * sy * (1 - 0.2 * q));
-      g.drawImage(unitSprite(c.id, f), -US / 2, -US + 1);
-      g.restore();
+      const S = T.scale * pop;
+      if (faded) g.globalAlpha = 0.3;
+      drawUnit(g, c.id, f, p.x + off[k][0] + ix, p.y + 9 + off[k][1] + iy - hover + dropY, S * sx * (1 + 0.2 * q), S * sy * (1 - 0.2 * q), z >= 2 ? q * 0.55 : 0, shine);
+      g.globalAlpha = 1;
+    }
+    if (!faded) { orbs(g, z, p.x, body, tt, true); if (T.halo) halo(g, z, p.x, p.y + 9 - 19 * T.scale - hover - 1 + dropY, tt); }
+    if (dt > 0 && T.ambient > 0 && v.parts.length < 260 && Math.random() < T.ambient * dt) {
+      const a = Math.random() * TAU, r = 4 + Math.random() * 6;
+      v.parts.push({ x: p.x + Math.cos(a) * r, y: p.y + 6 + Math.sin(a) * 2, vx: (Math.random() - 0.5) * 6, vy: -14 - Math.random() * 16, life: 0.9, max: 0.9, col: z >= 4 ? hue(v.t * 80 + Math.random() * 120) : Math.random() < 0.4 ? '#ffffff' : col, size: z >= 4 && Math.random() < 0.3 ? 2 : 1, grav: -6, line: false });
     }
     if (dt > 0 && u.dmg <= 0) {
       const per = c.id === 'ics' ? 1.5 : c.id === 'vax' ? 2.2 : 2.6;
@@ -273,7 +365,6 @@ function drawCells(g: Ctx, sim: Sim, v: View, dt: number): void {
       }
     }
     if (smoke && u.cilia) { g.fillStyle = 'rgba(150,150,166,0.9)'; const by = p.y - 13 + Math.round(Math.sin(v.t * 3 + i)); g.fillRect(p.x + 4, by, 4, 2); g.fillRect(p.x + 5, by - 1, 2, 1); }
-    if (u.tier === 4) for (let k = 0; k < 4; k++) { const a = v.t * 2.4 + k * 1.57; g.fillStyle = k % 2 ? '#fff3b0' : '#ffffff'; g.fillRect(Math.round(p.x + Math.cos(a) * 11), Math.round(p.y - 2 + Math.sin(a) * 6), 1, 1); }
     if (ready) {
       const by = p.y - 14 + Math.round(Math.sin(v.t * 6) * 1.5);
       g.fillStyle = '#22151d'; g.fillRect(p.x - 3, by - 3, 7, 5);
@@ -290,7 +381,6 @@ function drawCells(g: Ctx, sim: Sim, v: View, dt: number): void {
     }
   }
 }
-
 /** Drag-to-move: the picked-up unit follows the pointer; the drop cell shows stack (gold) or swap/empty and the reach from there. */
 function drawDrag(g: Ctx, sim: Sim, v: View): void {
   const d = v.drag, c = d ? sim.cells[d.from] : null;
@@ -309,7 +399,8 @@ function drawDrag(g: Ctx, sim: Sim, v: View): void {
   }
   const x = Math.round(d.x), y = Math.round(d.y), off = OFF[c.n], f = Math.floor(v.t * 6) % 2;
   g.globalAlpha = 0.35; g.fillStyle = '#22151d'; oval(g, x, y + 10, 9, 3); g.globalAlpha = 1;
-  for (let k = 0; k < c.n; k++) g.drawImage(unitSprite(c.id, f), x + off[k][0] - US / 2, y + 4 + off[k][1] - US + 1);
+  const S = TIER_LOOK[u.tier].scale;
+  for (let k = 0; k < c.n; k++) drawUnit(g, c.id, f, x + off[k][0], y + 4 + off[k][1], S, S, 0, -1);
 }
 
 function drawEnemies(g: Ctx, sim: Sim, v: View, dt: number, minX: number, maxX: number): void {
@@ -369,6 +460,21 @@ function drawEnemies(g: Ctx, sim: Sim, v: View, dt: number, minX: number, maxX: 
   }
 }
 
+function line(g: Ctx, x0: number, y0: number, x1: number, y1: number): void { g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); }
+
+/** Jagged lightning path. */
+function zig(g: Ctx, x0: number, y0: number, x1: number, y1: number, n: number, amp: number, seed: number): void {
+  const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy) || 1;
+  g.beginPath(); g.moveTo(x0, y0);
+  for (let i = 1; i < n; i++) { const o = Math.sin(seed + i * 7.3) * amp; g.lineTo(x0 + (dx * i) / n - (dy / len) * o, y0 + (dy * i) / n + (dx / len) * o); }
+  g.lineTo(x1, y1); g.stroke();
+}
+
+function hexPath(g: Ctx, x: number, y: number, r: number): void {
+  g.beginPath();
+  for (let i = 0; i <= 6; i++) { const a = (i / 6) * TAU + 0.52, px = x + Math.cos(a) * r, py = y + Math.sin(a) * r; if (i) g.lineTo(px, py); else g.moveTo(px, py); }
+}
+
 function drawFx(g: Ctx, v: View, dt: number): void {
   for (const f of v.fx) {
     const was = f.t;
@@ -397,10 +503,10 @@ function drawFx(g: Ctx, v: View, dt: number): void {
         g.strokeStyle = '#ffffff'; g.lineWidth = 0.8; g.beginPath(); g.arc(f.x0, f.y0, Math.max(1, len * p - 3), ang - 0.4, ang + 0.4); g.stroke();
         break;
       case 'cone':
-        g.globalAlpha = q * 0.95; g.strokeStyle = '#ffffff'; g.lineWidth = 1;
+        g.globalAlpha = q * 0.95; g.strokeStyle = '#ffffff'; g.lineWidth = 1.2;
         for (let i = -2; i <= 2; i++) {
           const a = ang + i * 0.17, r0 = len * p * 0.5, r1 = len * Math.min(1, p * 1.2);
-          g.beginPath(); g.moveTo(f.x0 + Math.cos(a) * r0, f.y0 + Math.sin(a) * r0); g.lineTo(f.x0 + Math.cos(a) * r1, f.y0 + Math.sin(a) * r1); g.stroke();
+          line(g, f.x0 + Math.cos(a) * r0, f.y0 + Math.sin(a) * r0, f.x0 + Math.cos(a) * r1, f.y0 + Math.sin(a) * r1);
         }
         break;
       case 'chomp':
@@ -409,55 +515,106 @@ function drawFx(g: Ctx, v: View, dt: number): void {
         g.beginPath(); g.arc(f.x1, f.y1 + q * 6, 6, Math.PI * 0.1, Math.PI * 0.9); g.stroke();
         g.fillStyle = '#ffffff'; g.fillRect(f.x1 - 3, f.y1 - q * 6 - 1, 1, 2); g.fillRect(f.x1 + 2, f.y1 - q * 6 - 1, 1, 2);
         break;
-      case 'pellet':
-        g.strokeStyle = 'rgba(255,255,255,0.55)'; g.lineWidth = 1; g.beginPath(); g.moveTo(x - (dx / len) * 7, y - (dy / len) * 7); g.lineTo(x, y); g.stroke();
+      case 'pellet': {
+        const tl = 7 + f.z * 2;
+        if (f.z >= 2) glow(g, x, y, 4.5, f.z >= 3 ? TIER_COLOR[f.z] : '#c9a6ff', 0.8);
+        g.strokeStyle = f.z >= 2 ? 'rgba(225,205,255,0.9)' : 'rgba(255,255,255,0.55)'; g.lineWidth = f.z >= 2 ? 1.6 : 1;
+        line(g, x - (dx / len) * tl, y - (dy / len) * tl, x, y);
         g.fillStyle = '#ffffff'; g.fillRect(Math.round(x) - 1, Math.round(y) - 1, 2, 2);
         break;
+      }
       case 'ythrow': {
-        g.strokeStyle = f.col; g.lineWidth = 1.5;
-        for (let i = 0; i < 3; i++) { const a = f.t * 26 + i * 2.094; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * 3.6, y + Math.sin(a) * 3.6); g.stroke(); }
+        glow(g, x, y, 6, '#f2c14e', 0.6);
+        g.strokeStyle = f.col; g.lineWidth = 1.8;
+        for (let i = 0; i < 3; i++) { const a = f.t * 30 + i * 2.094; line(g, x, y, x + Math.cos(a) * 4.2, y + Math.sin(a) * 4.2); }
+        if (dt > 0 && v.parts.length < PART_CAP) v.parts.push({ x, y, vx: (Math.random() - 0.5) * 10, vy: (Math.random() - 0.5) * 10, life: 0.22, max: 0.22, col: Math.random() < 0.5 ? '#fff0b8' : '#f2c14e', size: 1, grav: 0, line: false });
         break;
       }
-      case 'capsule': case 'drop':
-        g.strokeStyle = 'rgba(255,160,150,0.55)'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(x - (dx / len) * 9, y - (dy / len) * 9); g.lineTo(x - (dx / len) * 3, y - (dy / len) * 3); g.stroke();
-        g.save(); g.translate(x, y); g.rotate(ang);
+      case 'capsule': case 'drop': {
+        glow(g, x, y, 7, '#ff8a80', 0.55);
+        if (dt > 0 && v.parts.length < PART_CAP) v.parts.push({ x: x - (dx / len) * 4, y: y - (dy / len) * 4, vx: (Math.random() - 0.5) * 8, vy: -6 - Math.random() * 6, life: 0.3, max: 0.3, col: Math.random() < 0.5 ? '#f1e6ee' : '#c9b8c4', size: Math.random() < 0.5 ? 2 : 1, grav: -10, line: false });
+        g.strokeStyle = 'rgba(255,160,150,0.6)'; g.lineWidth = 1.4; line(g, x - (dx / len) * 10, y - (dy / len) * 10, x - (dx / len) * 3, y - (dy / len) * 3);
+        g.save(); g.translate(x, y); g.rotate(ang); g.scale(1.2, 1.2);
         g.fillStyle = '#22151d'; g.fillRect(-4, -2, 8, 4); g.fillStyle = '#ef6a6a'; g.fillRect(-3, -1, 3, 2); g.fillStyle = '#fff6ee'; g.fillRect(0, -1, 3, 2);
         g.restore();
         break;
-      case 'beam':
-        g.globalAlpha = q;
-        g.strokeStyle = f.col; g.lineWidth = 4 * q + 1; g.beginPath(); g.moveTo(f.x0, f.y0); g.lineTo(f.x1, f.y1); g.stroke();
-        g.strokeStyle = '#ffffff'; g.lineWidth = 1.1; g.beginPath(); g.moveTo(f.x0, f.y0); g.lineTo(f.x1, f.y1); g.stroke();
-        break;
-      case 'bolt':
-        g.globalAlpha = Math.min(1, q * 1.6); g.lineJoin = 'miter';
-        for (let pass = 0; pass < 2; pass++) {
-          g.strokeStyle = pass ? '#ffffff' : f.col; g.lineWidth = pass ? 0.8 : 2.4;
-          g.beginPath(); g.moveTo(f.x0, f.y0);
-          for (let i = 1; i < 5; i++) { const o = Math.sin(f.t * 90 + i * 7.3) * 4; g.lineTo(f.x0 + (dx * i) / 5 - (dy / len) * o, f.y0 + (dy * i) / 5 + (dx / len) * o); }
-          g.lineTo(f.x1, f.y1); g.stroke();
+      }
+      case 'beam': {
+        const ch = 0.32;
+        if (p < ch) {
+          const c = p / ch;
+          glow(g, f.x0, f.y0, 3 + c * 6, f.col, 0.75 * c);
+          g.globalAlpha = 0.3 + 0.4 * c; g.strokeStyle = f.col; g.lineWidth = 0.6; g.setLineDash([2, 2]); line(g, f.x0, f.y0, f.x1, f.y1); g.setLineDash([]);
+        } else {
+          const w = 1 - (p - ch) / (1 - ch);
+          glow(g, f.x1, f.y1, 9 * w + 2, f.col, 0.85 * w); glow(g, f.x0, f.y0, 6 * w + 2, '#ffffff', 0.6 * w);
+          g.globalAlpha = Math.min(1, w * 1.6);
+          g.strokeStyle = f.col; g.lineWidth = 2 + 5 * w; line(g, f.x0, f.y0, f.x1, f.y1);
+          g.strokeStyle = '#ffffff'; g.lineWidth = 0.8 + 1.6 * w; line(g, f.x0, f.y0, f.x1, f.y1);
         }
         break;
-      case 'conveyor':
-        g.globalAlpha = q * 0.8; g.strokeStyle = f.col; g.lineWidth = 2; g.beginPath(); g.arc(f.x0, f.y0, 6 + (f.n - 6) * p, 0, TAU); g.stroke();
-        g.strokeStyle = '#ffffff'; g.lineWidth = 0.8; g.beginPath(); g.arc(f.x0, f.y0, Math.max(1, (f.n - 6) * p - 3), 0, TAU); g.stroke();
+      }
+      case 'bolt': {
+        const sd = f.t * 90;
+        glow(g, f.x1, f.y1, 6 + 8 * q, f.col, 0.7 * q);
+        g.globalAlpha = Math.min(1, q * 1.7); g.lineJoin = 'miter';
+        for (let pass = 0; pass < 2; pass++) {
+          g.strokeStyle = pass ? '#ffffff' : f.col; g.lineWidth = pass ? 1 : 3;
+          zig(g, f.x0, f.y0, f.x1, f.y1, 6, 4.5, sd);
+          g.lineWidth = pass ? 0.6 : 1.6;
+          for (const [m, side] of [[0.4, 1], [0.65, -1]]) {
+            const bx = f.x0 + dx * m, by = f.y0 + dy * m;
+            zig(g, bx, by, bx + dx * 0.25 - (dy / len) * 10 * side, by + dy * 0.25 + (dx / len) * 10 * side, 3, 2.5, sd + m * 50);
+          }
+        }
+        g.lineJoin = 'round';
         break;
-      case 'slam':
-        g.globalAlpha = q; g.strokeStyle = f.col; g.lineWidth = 3 * q + 1; g.beginPath(); g.arc(f.x1, f.y1, 3 + f.n * p, 0, TAU); g.stroke();
-        g.fillStyle = '#ffffff'; g.fillRect(f.x1 - 1, f.y1 - 6 * q - 1, 2, 12 * q + 2); g.fillRect(f.x1 - 6 * q - 1, f.y1 - 1, 12 * q + 2, 2);
+      }
+      case 'conveyor': {
+        const R = 6 + (f.n - 6) * p;
+        g.globalAlpha = q * 0.85; g.strokeStyle = f.col; g.lineWidth = 2.4; g.beginPath(); g.arc(f.x0, f.y0, R, 0, TAU); g.stroke();
+        g.strokeStyle = '#ffffff'; g.lineWidth = 0.8; g.beginPath(); g.arc(f.x0, f.y0, Math.max(1, R - 3), 0, TAU); g.stroke();
+        g.strokeStyle = f.col; g.lineWidth = 1;
+        for (let i = 0; i < 18; i++) {
+          const a = (i / 18) * TAU + f.t * 2, w = Math.sin(f.t * 30 + i) * 0.25;
+          line(g, f.x0 + Math.cos(a) * R, f.y0 + Math.sin(a) * R, f.x0 + Math.cos(a + w) * (R + 3), f.y0 + Math.sin(a + w) * (R + 3));
+        }
         break;
-      case 'pillar':
-        g.globalAlpha = q * (f.n >= 2 ? 0.7 : 0.4); g.fillStyle = f.col; g.fillRect(f.x1 - 5 * q - 1, f.y1 - 64, 10 * q + 2, 64);
-        g.fillStyle = '#ffffff'; g.fillRect(f.x1 - 1, f.y1 - 64, 2, 64);
+      }
+      case 'slam': {
+        const dp = Math.min(1, p / 0.45), hy = f.y1 - 22 * (1 - dp * dp);
+        if (p < 0.45) {
+          g.globalAlpha = 0.95; glow(g, f.x1, hy, 9, f.col, 0.6);
+          hexPath(g, f.x1, hy, 6); g.fillStyle = 'rgba(143,192,255,0.45)'; g.fill(); g.strokeStyle = '#ffffff'; g.lineWidth = 1.4; g.stroke();
+          g.fillStyle = '#ffffff'; g.fillRect(f.x1 - 0.8, hy - 3.5, 1.6, 7); g.fillRect(f.x1 - 3.5, hy - 0.8, 7, 1.6);
+        } else {
+          const e = (p - 0.45) / 0.55;
+          g.globalAlpha = 1 - e; g.strokeStyle = f.col; g.lineWidth = 3 * (1 - e) + 1; g.beginPath(); g.arc(f.x1, f.y1, 3 + f.n * e, 0, TAU); g.stroke();
+          const s = 8 * (1 - e) + 1;
+          g.fillStyle = '#ffffff'; g.fillRect(f.x1 - 1, f.y1 - s, 2, s * 2); g.fillRect(f.x1 - s, f.y1 - 1, s * 2, 2);
+        }
         break;
+      }
+      case 'pillar': {
+        const wd = 5 + f.z * 2.5, hgt = 64 + f.z * 22;
+        if (f.z >= 3) glow(g, f.x1, f.y1 - 6, 18 * q + 4, f.col, 0.6 * q);
+        g.globalAlpha = q * (f.z >= 2 ? 0.75 : 0.45); g.fillStyle = f.col; g.fillRect(f.x1 - wd * q - 1, f.y1 - hgt, wd * 2 * q + 2, hgt);
+        g.fillStyle = '#ffffff'; g.fillRect(f.x1 - 1 - (f.z >= 3 ? 1 : 0), f.y1 - hgt, 2 + (f.z >= 3 ? 2 : 0), hgt);
+        break;
+      }
+      case 'rays': rays(g, f.x1, f.y1, 8 + f.z * 2, (16 + f.z * 7) * (0.6 + 0.4 * p), f.t * 1.6, f.z >= 4 ? [hue(v.t * 120), '#ffffff'] : [f.col, '#ffffff'], 0.75 * q); break;
+      case 'star': {
+        const s = (3 + f.z * 1.6) * (0.6 + 0.4 * q);
+        g.globalAlpha = q; sparkle(g, f.x1, f.y1, s * 1.35, f.col); sparkle(g, f.x1, f.y1, s, '#ffffff');
+        break;
+      }
       case 'pulse':
         g.globalAlpha = q * 0.6; g.strokeStyle = f.col; g.lineWidth = 1; g.beginPath(); g.arc(f.x1, f.y1, 4 + f.n * p, 0, TAU); g.stroke();
         break;
       case 'shield':
-        g.globalAlpha = q; g.strokeStyle = f.col; g.lineWidth = 1.5; g.beginPath();
-        for (let i = 0; i <= 6; i++) { const a = (i / 6) * TAU + 0.52, r = 7 + 3 * p; if (i) g.lineTo(f.x1 + Math.cos(a) * r, f.y1 + Math.sin(a) * r); else g.moveTo(f.x1 + Math.cos(a) * r, f.y1 + Math.sin(a) * r); }
-        g.stroke();
+        g.globalAlpha = q; g.strokeStyle = f.col; g.lineWidth = 1.5; hexPath(g, f.x1, f.y1, 7 + 3 * p); g.stroke();
         break;
+      // land: draws nothing, it waits for the falling unit and then lands (see impact)
     }
     g.globalAlpha = 1;
     if (f.t >= f.d) impact(v, f);
@@ -489,7 +646,6 @@ function drawFx(g: Ctx, v: View, dt: number): void {
   v.floats = v.floats.filter(f => f.life > 0);
   g.globalAlpha = 1;
 }
-
 function drawBoss(g: Ctx, sim: Sim, v: View, dt: number): void {
   if (v.comboPop > 0) v.comboPop -= dt;
   if (sim.combo >= 5) label(g, 152, 35, sim.combo + ' 콤보', '#7fdcca', 6 + (v.comboPop > 0 ? 3 * (v.comboPop / 0.18) : 0), 'right');
@@ -536,6 +692,7 @@ function along(pts: number[][], p: number): number[] {
 function drawIntro(g: Ctx, v: View, L: Layout, real: number): void {
   const it = v.intro;
   if (!it) return;
+  if (it.kind === 'mythic') { mythicCut(g, v, L, it, real); return; }
   it.t += real;
   const t = it.t, cx = L.vw / 2, f = Math.floor(v.t * 4) % 2;
   const k = L.vw >= MAP_W * 2 + 20 && L.vh >= MAP_H * 2 + 150 ? 2 : 1, mw = MAP_W * k, mh = MAP_H * k, mx = Math.round(cx - mw / 2);
@@ -596,6 +753,46 @@ function drawIntro(g: Ctx, v: View, L: Layout, real: number): void {
     g.globalAlpha = 1;
   }
   if (it.t >= it.d) v.intro = null;
+}
+
+/** Mythic summon: the three ingredients fly together, flash, and the mythic unit is revealed with the relation it stands for. */
+function mythicCut(g: Ctx, v: View, L: Layout, it: Intro, real: number): void {
+  it.t += real;
+  const t = it.t, d = it.d, u = UNIT[it.id], r = RECIPES.find(x => x.id === it.id), cx = L.vw / 2, cy = Math.round(L.vh * 0.44), f = Math.floor(t * 4) % 2;
+  const a = Math.min(1, t / 0.15) * (t > d - 0.3 ? Math.max(0, (d - t) / 0.3) : 1), big = Math.max(L.vw, L.vh);
+  g.fillStyle = 'rgba(14,6,22,' + (0.86 * a).toFixed(3) + ')'; g.fillRect(0, 0, L.vw, L.vh);
+  g.save();
+  g.globalAlpha = a;
+  rays(g, cx, cy - 10, 16, big * 0.7, t * 0.5, [hue(t * 90), '#fff3c4', hue(t * 90 + 120)], 0.3);
+  const needs = r ? r.needs : [], from = it.from || [];
+  if (t < 0.62) {
+    const k = Math.min(1, t / 0.55), e = k * k * (3 - 2 * k);
+    needs.forEach((id, i) => {
+      const s = from[i] ? [L.ox + from[i][0], L.oy + from[i][1] + 9] : [cx + Math.cos(i * 2.09) * 80, cy + Math.sin(i * 2.09) * 80];
+      const an = i * 2.094 + e * 4, rad = (1 - e) * 46, tx = cx + Math.cos(an) * rad, ty = cy + 8 + Math.sin(an) * rad;
+      const x = s[0] + (tx - s[0]) * e, y = s[1] + (ty - s[1]) * e;
+      glow(g, x, y - 10, 14, TIER_COLOR[UNIT[id].tier], 0.7);
+      drawUnit(g, id, f, x, y, 2, 2, e * 0.7, -1);
+    });
+  } else {
+    const k = t - 0.62, fl = Math.max(0, 1 - k / 0.3);
+    glow(g, cx, cy - 14, 70, hue(t * 90), 0.55);
+    for (let i = 0; i < 2; i++) {
+      const rk = (k - i * 0.12) / 0.6;
+      if (rk > 0 && rk < 1) { g.globalAlpha = a * (1 - rk); g.strokeStyle = i ? '#ffffff' : hue(t * 90); g.lineWidth = 3 * (1 - rk) + 1; g.beginPath(); g.arc(cx, cy - 14, 8 + rk * big * 0.4, 0, TAU); g.stroke(); }
+    }
+    g.globalAlpha = a;
+    for (let i = 0; i < 10; i++) { const an = t * 1.8 + (i / 10) * TAU, rr = 34 + Math.sin(t * 3 + i) * 4; sparkle(g, cx + Math.cos(an) * rr * 1.3, cy - 16 + Math.sin(an) * rr * 0.6, 1.5 + (i % 3), i % 2 ? '#ffffff' : hue(t * 90 + i * 36)); }
+    const S = 3.4 * grow(k * 1.1) + Math.sin(t * 3) * 0.06;
+    drawUnit(g, it.id, f, cx, cy + 20, S, S, fl, -1);
+    label(g, cx, cy - 58, '신화 소환', hue(t * 90 + 30), 8);
+    label(g, cx, cy + 36, u.name, '#ffffff', u.name.length > 8 ? 11 : 14);
+    if (r) label(g, cx, cy + 50, r.link, '#ffd6e4', 6);
+    if (fl > 0) { g.globalAlpha = fl * 0.9; g.fillStyle = '#ffffff'; g.fillRect(0, 0, L.vw, L.vh); }
+  }
+  g.restore();
+  if (t > 0.9 && t < d - 0.3) label(g, cx, L.vh - L.bottom - 6, '눌러서 계속', 'rgba(255,255,255,0.6)', 5);
+  if (t >= d) { v.intro = null; v.flash = 0.35; v.flashCol = '#ffb8cf'; v.shake = 7; }
 }
 
 /** dt is game time (0 while frozen), real is wall time, used for intros. */

@@ -1,9 +1,7 @@
-// Modal panels: title, desk call, boss briefing, gamble, upgrades, recipes, notebook, deadline.
-import { ENEMIES, ENEMY, FAM_NAME, KIND_NAME, LINKS, RECIPES, TIER_NAME, UNIT, UNITS, type Kind, type UnitDef } from '../data/defs';
+// Modal panels: title, desk call, boss briefing, upgrades, recipe card, notebook, deadline.
+import { ENEMIES, ENEMY, FAM_NAME, KIND_NAME, LINKS, RECIPES, TIER_NAME, UNIT, UNITS, type Kind, type Recipe, type UnitDef } from '../data/defs';
 import { CARDS, CARD_TYPE_ASK, CARD_TYPE_NAME, FACTS, HEADSETS, type Brief, type Card } from '../data/desk';
-import { makeOffers } from '../core/gamble';
-import { canCraft, count, craft, gamble, upCost, upgrade, type Sim, type UpFam } from '../core/sim';
-import { sfx } from '../view/audio';
+import { canCraft, count, upCost, upgrade, type Sim, type UpFam } from '../core/sim';import { sfx } from '../view/audio';
 import { enemyIcon, unitIcon } from '../view/sprites';
 import { $, closeModal, esc, on, openModal, shuffle } from './dom';
 import { rankOf, store, type Save } from './store';
@@ -11,7 +9,7 @@ import { rankOf, store, type Save } from './store';
 const KINDS: Kind[] = ['dust', 'pm', 'pollen', 'smoke', 'cold', 'flu', 'bact', 'resist', 'asthma'];
 const NL = String.fromCharCode(10);
 function multOf(u: UnitDef, k: Kind): number { const m = u.mult[k]; return m === undefined ? u.def : m; }
-function pct(p: number): string { return Math.round(p * 100) + '%'; }
+
 
 export function unitInfo(u: UnitDef, n: number): string {
   const strong: string[] = [], none: string[] = [];
@@ -96,43 +94,6 @@ export function showBrief(b: Brief, done: (grade: number) => void): void {
   on(m, '.go', () => { closeModal(); done(grade); });
 }
 
-export function showGamble(sim: Sim): void {
-  const render = (): void => {
-    if (sim.coins < 1) {
-      const e = openModal(`<div class='tag'>확률 뽑기</div><p class='q'>취재 코인이 없다. 데스크 콜을 맞히거나 보스와 오답 몬스터를 잡으면 얻는다.</p><button class='go'>닫기</button>`, 'gamble');
-      on(e, '.go', closeModal);
-      return;
-    }
-    const o = makeOffers(Math.random), both = [o.a, o.b];
-    const m = openModal(`<div class='tag'>확률 뽑기 · 취재 코인 ${sim.coins}</div><h3>영웅 이상 유닛이 나올 확률, 어느 쪽이 높을까?</h3>
-      <div class='offers'>${both.map(x => `<div class='offer'><b>${x.head}</b><small class='fine hidden'>${x.fine}</small><button class='peek ghost'>근거 보기</button><button class='pickoffer primary'>이쪽 (코인 1)</button></div>`).join('')}</div>
-      <div class='after hidden'><p class='why'></p><p class='rw'></p><div class='rowbtn'><button class='again primary'>한 번 더</button><button class='go'>닫기</button></div></div>
-      <button class='quit ghost'>그만두기</button>`, 'gamble');
-    on(m, '.peek', (b, i) => { m.querySelectorAll('.fine')[i].classList.remove('hidden'); b.classList.add('hidden'); });
-    let done = false;
-    on(m, '.pickoffer', (_b, i) => {
-      if (done) return;
-      done = true;
-      const mine = both[i], other = both[1 - i], smart = mine.p > other.p;
-      const res = gamble(sim, mine.p + (smart ? 0.05 : 0));
-      m.querySelectorAll('.fine').forEach(x => x.classList.remove('hidden'));
-      m.querySelectorAll('.peek, .pickoffer, .quit').forEach(x => x.classList.add('hidden'));
-      m.querySelectorAll('.offer').forEach((x, j) => x.classList.add(both[j].p > both[1 - j].p ? 'right' : 'dim'));
-      $('.why', m).textContent = (smart ? '수치 읽기 성공(확률 +5%p). ' : '반대쪽이 더 높았다. ') + o.lesson + ' 실제 확률은 ' + pct(o.a.p) + ' 대 ' + pct(o.b.p) + '.';
-      const rw = $('.rw', m);
-      rw.textContent = !res.ok ? '뽑기 실패 · 위로금 15 G' : res.placed ? '뽑기 성공 · ' + TIER_NAME[UNIT[res.id].tier] + ' 「' + UNIT[res.id].name + '」 획득' : '뽑기 성공 · 자리가 없어 100 G로 받았다';
-      rw.classList.add(res.ok ? 'good' : 'bad');
-      $('.after', m).classList.remove('hidden');
-      if (sim.coins < 1) $('.again', m).classList.add('hidden');
-      sfx(res.ok ? 'ok' : 'bad');
-    });
-    on(m, '.again', render);
-    on(m, '.go', closeModal);
-    on(m, '.quit', closeModal);
-  };
-  render();
-}
-
 export function showUpgrade(sim: Sim): void {
   const fams: UpFam[] = ['struct', 'immune', 'med'];
   const render = (): void => {
@@ -145,39 +106,13 @@ export function showUpgrade(sim: Sim): void {
   render();
 }
 
-export function showRecipes(sim: Sim, save: Save): void {
-  const base = UNITS.filter(u => u.tier < 4);
-  const render = (msg = '', good = false): void => {
-    const html = RECIPES.map((r, ri) => {
-      const u = UNIT[r.id];
-      if (save.recipes.includes(r.id)) {
-        const need = r.needs.map(id => `<span class='ing ${count(sim, id) > 0 ? 'have' : ''}'><img class='pix sm' src='${unitIcon(id)}' alt=''>${UNIT[id].name}</span>`).join('');
-        return `<div class='recipe'><div class='ihead'><img class='pix' src='${unitIcon(r.id)}' alt=''><div><b><span class='tier t4'>신화</span> ${u.name}</b><small>${r.link}</small></div></div><div class='ings'>${need}</div><p class='why'>${r.expl}</p><button class='craft primary' data-r='${r.id}' ${canCraft(sim, r) ? '' : 'disabled'}>조합하기</button></div>`;
-      }
-      const others = base.filter(b => !r.needs.includes(b.id));
-      const cand = r.needs.concat([0, 1, 2].map(k => others[(ri * 3 + k * 4 + 1) % others.length].id)).sort((a, b) => UNIT[a].name.localeCompare(UNIT[b].name));
-      return `<div class='recipe'><div class='ihead'><div class='unknown'>?</div><div><b><span class='tier t4'>신화</span> ???</b><small>관계를 맞히면 조합법이 열린다</small></div></div><p class='q'>${r.q}</p>
-        <div class='cands'>${cand.map(id => `<button class='cand' data-id='${id}'><img class='pix sm' src='${unitIcon(id)}' alt=''>${UNIT[id].name}</button>`).join('')}</div><button class='check' data-ri='${ri}' disabled>3개를 골라 관계 확인</button></div>`;
-    }).join('');
-    const m = openModal(`<div class='tag'>신화 조합 · 관계를 아는 만큼 강해진다</div>${msg ? `<p class='rw ${good ? 'good' : 'bad'}'>${msg}</p>` : ''}${html}<button class='go'>닫기</button>`, 'recipes');
-    on(m, '.cand', b => {
-      const box = b.closest('.recipe') as HTMLElement;
-      if (!b.classList.contains('on') && box.querySelectorAll('.cand.on').length >= 3) return;
-      b.classList.toggle('on');
-      (box.querySelector('.check') as HTMLButtonElement).disabled = box.querySelectorAll('.cand.on').length !== 3;
-    });
-    on(m, '.check', b => {
-      const r = RECIPES[Number(b.dataset.ri)], box = b.closest('.recipe') as HTMLElement;
-      const hit = Array.from(box.querySelectorAll<HTMLElement>('.cand.on')).filter(x => r.needs.includes(x.dataset.id || '')).length;
-      if (hit === 3) { save.recipes.push(r.id); store(save); sfx('ok'); render('관계 발견 · ' + r.link, true); }
-      else { sfx('bad'); render('관계가 약하다. 고른 것 가운데 ' + hit + '개만 맞다.'); }
-    });
-    on(m, '.craft', b => { if (craft(sim, b.dataset.r || '') >= 0) closeModal(); });
-    on(m, '.go', closeModal);
-  };
-  render();
+/** Card for a mythic in the left bar: what it needs, what you already have, and the relation it stands for. */
+export function recipeInfo(r: Recipe, sim: Sim): string {
+  const u = UNIT[r.id], ready = canCraft(sim, r);
+  const need = r.needs.map(id => `<span class='ing ${count(sim, id) > 0 ? 'have' : ''}'><img class='pix sm' src='${unitIcon(id)}' alt=''>${UNIT[id].name}<i class='tier t${UNIT[id].tier}'>${TIER_NAME[UNIT[id].tier]}</i></span>`).join('');
+  return `<div class='ihead'><img class='pix' src='${unitIcon(r.id)}' alt=''><div><b><span class='tier t4'>신화</span> ${u.name}</b><small>${u.plain}</small></div></div>
+    <div class='ings'>${need}</div><p class='fact'>${r.link}</p><p class='passive'>${ready ? '재료가 다 모였다. 아이콘을 누르면 바로 소환!' : '재료 3종을 하나씩 모으면 왼쪽 아이콘이 빛난다. 그때 누르면 소환.'}</p>`;
 }
-
 export function showNotebook(save: Save, onClose: () => void): void {
   let tab = 0;
   const render = (): void => {
