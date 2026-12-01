@@ -1,22 +1,30 @@
 // Persistent notebook (localStorage). Everything the player learned survives between runs.
 import { CARDS, type Card, type CardType } from '../data/desk';
+import type { Meta } from '../core/meta';
 
 export interface Article { date: string; wave: number; win: boolean; headline: string; facts: string[]; lead: string; plan: string; score: number; }
-export interface Save {
+export interface Save extends Meta {
   v: number; runs: number; best: number; wins: number; xp: number;
   seenUnits: string[]; seenEnemies: string[]; recipes: string[]; links: string[];
   wrong: Record<string, number>; card: Record<string, { ok: number; no: number }>;
   articles: Article[]; muted: boolean; speed: number;
   /** one-time on-screen explanations already shown */ tips: string[];
   /** gacha record per tier across runs: tries and hits */ gacha: Record<string, { n: number; ok: number }>;
+  /** selected stage on the home screen, best score and clears per stage */ stage: string; bestScore: Record<string, number>; clears: Record<string, number>;
 }
 const KEY = 'body-defense.v1';
 
 export function loadSave(): Save {
-  const base: Save = { v: 1, runs: 0, best: 0, wins: 0, xp: 0, seenUnits: [], seenEnemies: [], recipes: [], links: [], wrong: {}, card: {}, articles: [], muted: false, speed: 1, tips: [], gacha: {} };
+  const base: Save = { v: 1, runs: 0, best: 0, wins: 0, xp: 0, seenUnits: [], seenEnemies: [], recipes: [], links: [], wrong: {}, card: {}, articles: [], muted: false, speed: 1, tips: [], gacha: {},
+    stage: 'airway', bestScore: {}, clears: {}, money: 0, chests: {}, skins: {}, equip: {}, attendLast: '', attendCount: 0, newSkins: [] };
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return { ...base, ...(JSON.parse(raw) as Partial<Save>) };
+    if (raw) {
+      // keep only fields whose type matches the defaults, so an old or damaged save never breaks the game
+      const p = JSON.parse(raw) as Record<string, unknown>, b = base as unknown as Record<string, unknown>, out: Record<string, unknown> = { ...b };
+      for (const k of Object.keys(b)) { const v = p[k]; if (v !== undefined && v !== null && typeof v === typeof b[k] && Array.isArray(v) === Array.isArray(b[k])) out[k] = v; }
+      return out as unknown as Save;
+    }
   } catch { /* storage unavailable */ }
   return base;
 }

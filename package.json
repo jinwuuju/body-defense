@@ -1,6 +1,6 @@
 {
   "name": "body-defense",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Body Defense - a pixel random-defense game for learning health journalism (Canvas 2D)",
@@ -9,7 +9,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "build": "npm run typecheck && vite build",
     "preview": "vite preview --host 127.0.0.1",
-    "test": "vitest run"
+    "test": "vitest run",
+    "sweep": "SWEEP=1 N=150 vitest run tests/sweep.test.ts"
   },
   "author": "진우주",
   "license": "UNLICENSED",

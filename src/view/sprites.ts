@@ -221,32 +221,119 @@ function wings(g: Ctx, f: number): void {
   }
 }
 
-/** Unit sprite. The tier decides the extras baked in: a coloured rim from hero up, wings for mythic. */
-export function unitSprite(id: string, f: number): HTMLCanvasElement {
-  const key = 'u' + id + f;
+/** Where a skin accessory sits on each unit: top centre of the head in paint coordinates, and how it moves with the frame. */
+export const HEAD: Record<string, [number, number, number]> = {
+  hair: [9, 2, 0], mucus: [9, 4, 0], cilia: [9, 2, 0], cough: [8, 4, 0], macro: [9, 4, 0], mask: [9, 4, 0], neutro: [9, 4, 0],
+  anti: [9, 7, 0], vax: [9, 4, 0], abx: [9, 6, -1], avx: [9, 4, -1], ics: [8, 1, 0], esc: [9, 3, 0], memory: [9, 7, 0], guard: [9, 3, -1],
+};
+const SKIN_TOP = 8;
+
+type AccPaint = (g: Ctx, x: number, y: number, f: number) => void;
+/** Skin accessories: small, cute, drawn on the head before the outline so they look like part of the unit. */
+export const ACC_PAINT: Record<string, AccPaint> = {
+  sprout: (g, x, y, f) => {
+    rect(g, x, y - 3, 1, 3, '#4f9a37');
+    rect(g, x - 3, y - 4 - f, 3, 2, '#86d05e'); px(g, x - 3, y - 4 - f, '#c6f0a8');
+    rect(g, x + 1, y - 5 + f, 3, 2, '#86d05e'); px(g, x + 3, y - 5 + f, '#c6f0a8');
+  },
+  star: (g, x, y, f) => {
+    const sx = x + 3, sy = y - 1 - f;
+    rect(g, sx - 2, sy, 5, 1, '#ffd24a'); rect(g, sx, sy - 2, 1, 5, '#ffd24a');
+    px(g, sx - 1, sy - 1, '#ffe27a'); px(g, sx + 1, sy - 1, '#ffe27a'); px(g, sx - 1, sy + 1, '#f2b830'); px(g, sx + 1, sy + 1, '#f2b830'); px(g, sx, sy, '#ffffff');
+  },
+  bow: (g, x, y, f) => {
+    const bx = x + 2, by = y - 1;
+    rect(g, bx - 3, by - 1 - f, 3, 3, '#ff7aa8'); rect(g, bx + 1, by - 1 - f, 3, 3, '#ff7aa8');
+    px(g, bx - 3, by - 1 - f, '#ffc2d8'); px(g, bx + 3, by - 1 - f, '#ffc2d8'); rect(g, bx, by - 1, 1, 2, '#e0477f');
+    px(g, bx - 1, by + 2, '#e0477f'); px(g, bx + 1, by + 2, '#e0477f');
+  },
+  nurse: (g, x, y) => {
+    rect(g, x - 3, y - 4, 7, 3, '#ffffff'); rect(g, x - 4, y - 1, 9, 1, '#dfe8f0');
+    rect(g, x - 1, y - 3, 3, 1, '#e0475a'); rect(g, x, y - 4, 1, 3, '#e0475a');
+  },
+  cat: (g, x, y, f) => {
+    for (const [ex, tw] of [[x - 3, 0], [x + 3, f]]) {
+      px(g, ex + tw, y - 5, '#f0a050'); rect(g, ex - 1, y - 4, 3, 1, '#f0a050'); rect(g, ex - 2, y - 3, 5, 2, '#f0a050'); px(g, ex, y - 3, '#ffb8c8'); px(g, ex, y - 4, '#ffd0dc');
+    }
+  },
+  party: (g, x, y, f) => {
+    rect(g, x - 2, y - 2, 5, 2, '#5bc0ff'); rect(g, x - 1, y - 4, 3, 2, '#ff7aa8'); rect(g, x, y - 5, 1, 1, '#5bc0ff');
+    px(g, x - 1, y - 2, '#ffd24a'); px(g, x + 1, y - 3, '#ffd24a');
+    rect(g, x - 1, y - 7 - f, 2, 2, '#ffffff');
+  },
+  bear: (g, x, y) => {
+    ellipse(g, x - 4, y - 1, 2, 2, '#9a6a42'); ellipse(g, x + 4, y - 1, 2, 2, '#9a6a42');
+    px(g, x - 4, y - 1, '#f3b8a0'); px(g, x + 4, y - 1, '#f3b8a0');
+  },
+  bunny: (g, x, y, f) => {
+    rect(g, x - 4, y - 8, 3, 7, '#ffffff'); rect(g, x - 3, y - 7, 1, 5, '#ffb8d0');
+    rect(g, x + 2, y - 8 + f * 2, 3, 7 - f * 2, '#ffffff'); rect(g, x + 3, y - 7 + f * 2, 1, 5 - f * 2, '#ffb8d0');
+    rect(g, x - 4, y - 1, 9, 1, '#ff9fc2');
+  },
+  flower: (g, x, y, f) => {
+    rect(g, x - 5, y - 1, 11, 1, '#6cbf4a');
+    const cols = ['#ff8fb0', '#ffffff', '#c9a6ff'];
+    [-4, 0, 4].forEach((dx, i) => {
+      const fx = x + dx, fy = y - 2 - (i === 1 ? f : 0), c = cols[i];
+      px(g, fx - 1, fy, c); px(g, fx + 1, fy, c); px(g, fx, fy - 1, c); px(g, fx, fy + 1, c); px(g, fx, fy, '#ffd24a');
+    });
+  },
+  chick: (g, x, y, f) => {
+    const cy = y - 3 - f;
+    ellipse(g, x, cy, 3, 2, '#ffd94a'); px(g, x - 2, cy, '#f2b830');
+    px(g, x + 1, cy - 1, '#33243f'); px(g, x + 3, cy, '#ff9a3a'); px(g, x - 1, cy - 2, '#fff3b0');
+  },
+  heart: (g, x, y, f) => {
+    for (const [d, w] of [[-1, 0], [1, f]]) {
+      const tx = x + d * 3 + d * w, ty = y - 5;
+      px(g, x + d * 2, y - 1, '#5a4a63'); px(g, x + d * 2 + d * w, y - 2, '#5a4a63'); px(g, tx, y - 3, '#5a4a63');
+      px(g, tx - 1, ty, '#ff5a7a'); px(g, tx + 1, ty, '#ff5a7a'); rect(g, tx - 1, ty + 1, 3, 1, '#ff5a7a'); px(g, tx, ty + 2, '#ff5a7a'); px(g, tx - 1, ty, '#ffb0c0');
+    }
+  },
+  wizard: (g, x, y, f) => {
+    rect(g, x - 5, y - 1, 11, 1, '#4a2b80');
+    rect(g, x - 3, y - 3, 7, 2, '#7a4fc4'); rect(g, x - 2, y - 5, 5, 2, '#7a4fc4'); rect(g, x - 1, y - 7, 3, 2, '#7a4fc4'); px(g, x + 1 + f, y - 8, '#7a4fc4');
+    rect(g, x - 3, y - 2, 7, 1, '#ffd24a'); px(g, x, y - 5, '#fff3b0'); px(g, x - 1, y - 6, '#9f7ae0');
+  },
+  devil: (g, x, y, f) => {
+    for (const d of [-1, 1]) {
+      const hx = x + d * 4;
+      rect(g, hx - (d < 0 ? 1 : 0), y - 3, 2, 2, '#e0475a'); px(g, hx + d, y - 4, '#e0475a'); px(g, hx + d, y - 5 - f, '#ff8a8a');
+    }
+    px(g, x + 5, y - 6 + f, '#ffffff');
+  },
+};
+
+/** Unit sprite. The tier decides the extras baked in: a coloured rim from hero up, wings for mythic. acc adds a skin accessory. */
+export function unitSprite(id: string, f: number, acc = ''): HTMLCanvasElement {
+  const key = 'u' + id + f + acc;
   let c = cache.get(key);
   if (!c) {
-    const T = TIER_LOOK[UNIT[id] ? UNIT[id].tier : 0], wx = T.wings ? WING : 0, w = US + 3 + 2 * wx, h = US + 3;
+    const T = TIER_LOOK[UNIT[id] ? UNIT[id].tier : 0], wx = T.wings ? WING : 0, top = acc && ACC_PAINT[acc] ? SKIN_TOP : 0;
+    const w = US + 3 + 2 * wx, h = US + 3 + top;
     const m = makeCanvas(w, h);
-    if (T.wings) { const wl = makeCanvas(w, h); wl.g.translate(2 + wx, 2); wings(wl.g, f); softOutline(wl.c); m.g.drawImage(wl.c, 0, 0); }
+    if (T.wings) { const wl = makeCanvas(w, h); wl.g.translate(2 + wx, 2 + top); wings(wl.g, f); softOutline(wl.c); m.g.drawImage(wl.c, 0, 0); }
     const b = makeCanvas(w, h);
-    b.g.translate(2 + wx, 2);
+    b.g.translate(2 + wx, 2 + top);
     (UNIT_PAINT[id] || UNIT_PAINT.hair)(b.g, f);
+    if (top) { const hd = HEAD[id] || [9, 4, 0]; ACC_PAINT[acc](b.g, hd[0], hd[1] + f * hd[2], f); }
     softOutline(b.c);
     m.g.drawImage(b.c, 0, 0);
     if (T.rim) outline(m.c, T.rim);
+    m.c.dataset.feet = String(UNIT_FEET + top);
     c = m.c; cache.set(key, c);
   }
   return c;
 }
 
 /** White silhouette of a unit, for attack flashes and the shine sweep. */
-export function unitFlash(id: string, f: number): HTMLCanvasElement {
-  const key = 'uw' + id + f;
+export function unitFlash(id: string, f: number, acc = ''): HTMLCanvasElement {
+  const key = 'uw' + id + f + acc;
   let c = cache.get(key);
   if (!c) {
-    const src = unitSprite(id, f), m = makeCanvas(src.width, src.height);
+    const src = unitSprite(id, f, acc), m = makeCanvas(src.width, src.height);
     m.g.drawImage(src, 0, 0); m.g.globalCompositeOperation = 'source-in'; m.g.fillStyle = '#ffffff'; m.g.fillRect(0, 0, src.width, src.height);
+    m.c.dataset.feet = src.dataset.feet || String(UNIT_FEET);
     c = m.c; cache.set(key, c);
   }
   return c;
@@ -269,8 +356,9 @@ export function enemySprite(id: string, r: number, f: number, white = false): HT
   }
   return c;
 }
+
 const urls = new Map<string, string>();
-export function unitIcon(id: string): string { let u = urls.get('u' + id); if (!u) { u = unitSprite(id, 0).toDataURL(); urls.set('u' + id, u); } return u; }
+export function unitIcon(id: string, acc = ''): string { const k = 'u' + id + acc; let u = urls.get(k); if (!u) { u = unitSprite(id, 0, acc).toDataURL(); urls.set(k, u); } return u; }
 export function enemyIcon(id: string, r: number): string { let u = urls.get('e' + id); if (!u) { u = enemySprite(id, r, 0).toDataURL(); urls.set('e' + id, u); } return u; }
 
 function rr(g: Ctx, x: number, y: number, w: number, h: number, col: string): void { rect(g, x + 1, y, w - 2, h, col); rect(g, x, y + 1, w, h - 2, col); }
@@ -393,6 +481,11 @@ const ICON_PAINT: Record<string, (g: Ctx) => void> = {
   up: g => { rect(g, 5, 1, 2, 1, '#ffe27a'); rect(g, 4, 2, 4, 1, '#ffe27a'); rect(g, 3, 3, 6, 1, '#ffe27a'); rect(g, 2, 4, 8, 1, '#ffe27a'); rect(g, 4, 5, 4, 6, '#f2c14e'); rect(g, 4, 5, 1, 6, '#ffe27a'); },
   dice: g => { rr(g, 1, 1, 10, 10, '#fff6ee'); rect(g, 1, 9, 10, 2, '#d9cfc4'); for (const [x, y] of [[3, 3], [8, 3], [5, 5], [3, 8], [8, 8]]) rect(g, x, y, 2, 2, '#e0475a'); },
   star: g => { rect(g, 5, 0, 2, 12, '#ff9fb0'); rect(g, 0, 5, 12, 2, '#ff9fb0'); rect(g, 3, 3, 6, 6, '#ffc2cc'); rect(g, 4, 2, 4, 8, '#ffc2cc'); rect(g, 2, 4, 8, 4, '#ffc2cc'); rect(g, 5, 5, 2, 2, '#ffffff'); },
+  chest: g => { rr(g, 0, 4, 12, 8, '#9a5a24'); rect(g, 0, 4, 12, 3, '#d9944a'); rect(g, 1, 3, 10, 1, '#e8a85a'); rect(g, 0, 7, 12, 1, '#6a3a14'); rect(g, 2, 4, 1, 8, '#ffd24a'); rect(g, 9, 4, 1, 8, '#ffd24a'); rect(g, 5, 6, 2, 3, '#ffe27a'); px(g, 5, 7, '#7a4a1e'); rect(g, 1, 4, 3, 1, '#ffd8a0'); },
+  ribbon: g => { rect(g, 0, 3, 5, 5, '#ff7aa8'); rect(g, 7, 3, 5, 5, '#ff7aa8'); rect(g, 5, 4, 2, 3, '#e0477f'); rect(g, 3, 8, 2, 3, '#e0477f'); rect(g, 7, 8, 2, 3, '#e0477f'); rect(g, 1, 4, 2, 1, '#ffc2d8'); rect(g, 8, 4, 2, 1, '#ffc2d8'); },
+  swords: g => { for (let i = 0; i < 8; i++) { px(g, 2 + i, 1 + i, '#e6eef5'); px(g, 9 - i, 1 + i, '#cfd8e2'); } rect(g, 1, 8, 3, 1, '#ffd24a'); rect(g, 8, 8, 3, 1, '#ffd24a'); rect(g, 1, 9, 2, 2, '#9a5a24'); rect(g, 9, 9, 2, 2, '#9a5a24'); },
+  cal: g => { rr(g, 0, 2, 12, 10, '#fff6ee'); rect(g, 0, 2, 12, 3, '#e0475a'); px(g, 3, 1, '#7a6a7a'); px(g, 8, 1, '#7a6a7a'); for (let r = 0; r < 2; r++) for (let k = 0; k < 4; k++) rect(g, 1 + k * 3, 6 + r * 3, 2, 2, r === 1 && k === 2 ? '#7fdcca' : '#d9cfc4'); },
+  money: g => { rr(g, 0, 2, 12, 9, '#7fdcca'); rect(g, 0, 2, 12, 2, '#b8f0e4'); rect(g, 2, 5, 8, 1, '#2f7a6c'); rect(g, 2, 7, 6, 1, '#2f7a6c'); rect(g, 8, 7, 2, 3, '#ffd24a'); },
   merge: g => { rect(g, 0, 8, 3, 3, '#b9c0cc'); rect(g, 9, 8, 3, 3, '#b9c0cc'); rect(g, 4, 8, 4, 3, '#6fb3f2'); rect(g, 5, 0, 2, 1, '#ffe27a'); rect(g, 4, 1, 4, 1, '#ffe27a'); rect(g, 3, 2, 6, 1, '#ffe27a'); rect(g, 5, 3, 2, 4, '#f2c14e'); rect(g, 5, 3, 1, 4, '#ffe27a'); },
   book: g => { rr(g, 1, 1, 10, 11, '#7fdcca'); rect(g, 1, 2, 2, 9, '#3f9c8c'); rect(g, 5, 4, 4, 1, '#17302b'); rect(g, 5, 6, 4, 1, '#17302b'); rect(g, 5, 8, 3, 1, '#17302b'); },
 };

@@ -62,10 +62,13 @@ describe('board', () => {
     expect(merge(sim, a)).toBe(true);
     expect(UNIT[sim.cells[a]!.id].tier).toBe(1);
     place(sim, 'mucus'); place(sim, 'cilia'); place(sim, 'cough');
+    expect(craft(sim, 'esc')).toBe(-1); // mythics need two of each now
+    place(sim, 'mucus'); place(sim, 'cilia'); place(sim, 'cough');
     sim.events.length = 0;
     expect(craft(sim, 'esc')).toBeGreaterThanOrEqual(0);
     const ev = sim.events.find(e => e.t === 'mythic')!;
-    expect(ev.from.length).toBe(3);
+    expect(ev.from.length).toBe(6);
+    expect(sim.mythics).toBe(1);
     expect(count(sim, 'esc')).toBe(1);
     expect(count(sim, 'mucus')).toBe(0);
   });
@@ -143,15 +146,38 @@ describe('tier look', () => {
     expect(TIER_LOOK.length).toBe(5);
   });
 });
+describe('damage record', () => {
+  it('counts damage per unit without overkill', () => {
+    const sim = newSim(21);
+    startWave(sim); sim.queue = [];
+    place(sim, 'neutro', 0);
+    const e = spawn(sim, 'bact', '', '', 5)!;
+    for (let i = 0; i < 400 && e.hp > 0; i++) tick(sim, 0.05);
+    expect(e.hp).toBeLessThanOrEqual(0);
+    expect(sim.dmgBy.neutro).toBe(e.max);
+    expect(sim.dmgTotal).toBe(e.max);
+  });
+  it('applies skin bonuses', () => {
+    const a = newSim(3), b = newSim(3, { mods: { neutro: { dmg: 0.5, spd: 0 } } });
+    for (const s of [a, b]) { startWave(s); s.queue = []; place(s, 'neutro', 0); const e = spawn(s, 'resist', '', '', 5)!; e.hp = e.max = 1e6; e.def = { ...e.def, spd: 0 }; for (let i = 0; i < 60; i++) tick(s, 0.05); }
+    expect(b.dmgTotal).toBeGreaterThan(a.dmgTotal * 1.3);
+  });
+});
+
 describe('balance', () => {
-  it('a careful bot gets further than a careless one', () => {
-    const N = 24;
-    const run = (smart: boolean) => Array.from({ length: N }, (_, i) => runBot(1000 + i * 7, smart));
-    const s = run(true), d = run(false);
+  it('lands in the target band: careful bot wins sometimes, careless never', () => {
+    const N = 40;
+    const run = (p: 'smart' | 'human' | 'dumb') => Array.from({ length: N }, (_, i) => runBot(7000 + i * 13, p));
+    const s = run('smart'), h = run('human'), d = run('dumb');
+    const wins = (a: { win: boolean }[]) => a.filter(x => x.win).length / a.length;
     const avg = (a: { wave: number }[]) => a.reduce((x, y) => x + y.wave, 0) / a.length;
-    const hist = (a: { wave: number; win: boolean }[]) => a.map(x => (x.win ? 'W' : String(x.wave))).join(' ');
-    console.log('smart avg ' + avg(s).toFixed(1) + ' wins ' + s.filter(x => x.win).length + '/' + N + ' :: ' + hist(s));
-    console.log('dumb  avg ' + avg(d).toFixed(1) + ' wins ' + d.filter(x => x.win).length + '/' + N + ' :: ' + hist(d));
+    console.log('win smart ' + wins(s).toFixed(2) + ' human ' + wins(h).toFixed(2) + ' dumb ' + wins(d).toFixed(2) + ' · avg wave ' + avg(s).toFixed(1) + '/' + avg(h).toFixed(1) + '/' + avg(d).toFixed(1));
+    expect(wins(s)).toBeGreaterThan(0.1);
+    expect(wins(s)).toBeLessThan(0.5);
+    expect(wins(h)).toBeLessThan(0.3);
+    expect(wins(d)).toBe(0);
     expect(avg(s)).toBeGreaterThan(avg(d));
+    const myth = s.filter(x => x.mythW > 0);
+    expect(myth.reduce((a, b) => a + b.mythW, 0) / Math.max(1, myth.length)).toBeGreaterThan(5); // mythics are no longer an early-game freebie
   }, 120000);
 });

@@ -25,7 +25,12 @@ export interface Sim {
   misuse: number; misuseTotal: number; abxCd: number; bossBuff: number; bossAlive: boolean; graceT: number; complication: number;
   events: Ev[]; pendingWrong: { cardId: string; key: string }[]; need: string; needBoss: string; streak: number; uid: number;
   deskOk: number; deskAll: number; blocked: number;
+  /** equipped skin bonuses per unit id (fractions) and a team-wide damage bonus */
+  mods: Record<string, { dmg: number; spd: number }>; allDmg: number;
+  /** damage dealt per unit id (overkill not counted), total, mythics crafted and the wave of the first one */
+  dmgBy: Record<string, number>; dmgTotal: number; mythics: number; firstMythic: number;
 }
+export interface SimOpts { mods?: Record<string, { dmg: number; spd: number }>; allDmg?: number; }
 interface Ctx { vax: boolean; trig: boolean; }
 
 export function rng(seed: number): () => number {
@@ -39,7 +44,7 @@ export function rng(seed: number): () => number {
   };
 }
 
-export function newSim(seed: number): Sim {
+export function newSim(seed: number, opts: SimOpts = {}): Sim {
   return {
     rnd: rng(seed), t: 0, wave: 0, waveT: 0, waveDur: 0, queue: [],
     cells: new Array<Cell | null>(COLS * ROWS).fill(null), enemies: [],
@@ -48,6 +53,7 @@ export function newSim(seed: number): Sim {
     misuse: 0, misuseTotal: 0, abxCd: 0, bossBuff: 1, bossAlive: false, graceT: 0, complication: 0,
     events: [], pendingWrong: [], need: '', needBoss: '', streak: 0, uid: 1,
     deskOk: 0, deskAll: 0, blocked: 0,
+    mods: opts.mods || {}, allDmg: opts.allDmg || 0, dmgBy: {}, dmgTotal: 0, mythics: 0, firstMythic: 0,
   };
 }
 
@@ -67,10 +73,10 @@ export function cellAt(x: number, y: number): number {
 }
 export function count(sim: Sim, id: string): number { let n = 0; for (const c of sim.cells) if (c && c.id === id) n += c.n; return n; }
 export function capOf(sim: Sim): number { return BASE_CAP + 5 * Math.min(3, count(sim, 'ics')) - sim.capPenalty; }
-export function summonCost(sim: Sim): number { return Math.min(60, 20 + 2 * sim.summons); }
+export function summonCost(sim: Sim): number { return Math.min(TUNE.sumMax, 20 + TUNE.sumStep * sim.summons); }
 export function upCost(lv: number): number { return 40 + 35 * lv; }
 export function odds(wave: number): number[] {
-  const l = 0.012 + 0.0015 * wave, e = 0.07 + 0.006 * wave, r = 0.26 + 0.004 * wave;
+  const l = (0.012 + 0.0015 * wave) * TUNE.odds, e = (0.07 + 0.006 * wave) * TUNE.odds, r = 0.26 + 0.004 * wave;
   return [1 - l - e - r, r, e, l];
 }
 export function mul(u: UnitDef, e: Enemy): number { const m = u.mult[e.def.kind]; return m === undefined ? u.def : m; }
@@ -125,21 +131,33 @@ export function move(sim: Sim, a: number, b: number): void {
   else { sim.cells[a] = cb; sim.cells[b] = ca; }
   sim.events.push({ t: 'move', cell: b });
 }
-export function canCraft(sim: Sim, r: Recipe): boolean {
-  if (!r.needs.every(id => count(sim, id) > 0)) return false;
-  return sim.cells.some(c => !c || (c.id === r.id && c.n < 3)) || r.needs.some(id => { const c = sim.cells.find(x => !!x && x.id === id); return !!c && c.n === 1; });
+/** Cells to take one unit from for each entry of the recipe, or null when something is missing. Singles go first so slots free up. */
+function craftPlan(sim: Sim, r: Recipe): number[] | null {
+  const ns = sim.cells.map(c => (c ? c.n : 0)), plan: number[] = [];
+  for (const id of r.needs) {
+    let best = -1;
+    sim.cells.forEach((c, i) => { if (c && c.id === id && ns[i] > 0 && (best < 0 || ns[i] < ns[best])) best = i; });
+    if (best < 0) return null;
+    ns[best]--; plan.push(best);
+  }
+  const room = ns.some((n, i) => n === 0 || (sim.cells[i]!.id === r.id && n < 3));
+  return room ? plan : null;
 }
+
+export function canCraft(sim: Sim, r: Recipe): boolean { return craftPlan(sim, r) !== null; }
+
 export function craft(sim: Sim, rid: string): number {
-  const r = RECIPES.find(x => x.id === rid);
-  if (!r || !canCraft(sim, r)) return -1;
+  const r = RECIPES.find(x => x.id === rid), plan = r ? craftPlan(sim, r) : null;
+  if (!r || !plan) return -1;
   let slot = -1;
   const from: number[][] = [];
-  for (const id of r.needs) {
-    const i = sim.cells.findIndex(c => !!c && c.id === id), c = sim.cells[i]!, p = cellCenter(i);
+  for (const i of plan) {
+    const c = sim.cells[i]!, p = cellCenter(i);
     from.push([p.x, p.y]);
     c.n--; if (c.n <= 0) { sim.cells[i] = null; if (slot < 0) slot = i; }
   }
   const at = place(sim, r.id, slot);
+  sim.mythics++; if (!sim.firstMythic) sim.firstMythic = Math.max(1, sim.wave);
   sim.events.push({ t: 'mythic', cell: at, id: r.id, tier: 4, from });
   return at;
 }
@@ -168,7 +186,7 @@ export function spawn(sim: Sim, id: string, label = '', cardId = '', s = 0): Ene
     const block = Math.min(0.35, 0.07 * count(sim, 'mask'));
     if (block > 0 && sim.rnd() < block) { sim.blocked++; sim.gold += 1; sim.events.push({ t: 'block', x: PX0, y: PY0 }); return null; }
   }
-  const max = Math.round(def.hp * (def.boss ? 1 : hpScale(sim.wave)));
+  const max = Math.round(def.hp * (def.boss ? TUNE.boss : hpScale(sim.wave)));
   const p = pathPos(s);
   const e: Enemy = { uid: sim.uid++, def, hp: max, max, s, x: p.x, y: p.y, slowT: 0, slowAmt: 0, markT: 0, flash: 0, skillT: 0, skill2T: 0, label, cardId, age: 0 };
   sim.enemies.push(e);
@@ -212,7 +230,7 @@ function endWave(sim: Sim): void {
 function lose(sim: Sim, why: string): void { sim.over = 1; sim.overWhy = why; sim.events.push({ t: 'over', win: false, why }); }
 
 function die(sim: Sim, e: Enemy): void {
-  sim.gold += e.def.gold; sim.kills++; sim.combo++; sim.comboT = 1.4;
+  sim.gold += Math.max(1, Math.round(e.def.gold * TUNE.gold)); sim.kills++; sim.combo++; sim.comboT = 1.4;
   if (sim.combo > sim.bestCombo) sim.bestCombo = sim.combo;
   if (e.def.boss) {
     sim.coins += 2; sim.bossAlive = false; sim.graceT = 0; sim.capPenalty = 0;
@@ -221,7 +239,7 @@ function die(sim: Sim, e: Enemy): void {
   if (e.def.elite) sim.coins += 1; // elites (dust storm, resistant bacteria, wrong-answer monsters) pay a gacha coin
   sim.events.push({ t: 'kill', uid: e.uid, x: e.x, y: e.y, id: e.def.id, kind: e.def.kind, gold: e.def.gold, boss: e.def.boss, elite: e.def.elite, combo: sim.combo, cardId: e.cardId, r: e.def.r });
 }
-function hurt(sim: Sim, e: Enemy, raw: number, u: UnitDef | null, m: number, crit: boolean, ctx: Ctx): void {
+function hurt(sim: Sim, e: Enemy, raw: number, u: UnitDef | null, m: number, crit: boolean, ctx: Ctx, src = u ? u.id : ''): void {
   if (e.hp <= 0) return;
   let d = raw * m;
   if (e.markT > 0) d *= 1.4;
@@ -229,9 +247,11 @@ function hurt(sim: Sim, e: Enemy, raw: number, u: UnitDef | null, m: number, cri
   if (e.def.boss) { d *= sim.bossBuff; if (e.def.id === 'bossAsthma' && ctx.trig) d *= 0.5; }
   if (crit) d *= 2;
   d = Math.max(1, Math.round(d));
+  let dealt = Math.min(d, e.hp);
   e.hp -= d; e.flash = 0.09;
   sim.events.push({ t: 'hit', uid: e.uid, x: e.x, y: e.y, d, eff: m >= 1.5 ? 2 : 1, crit, boss: e.def.boss, z: u ? u.tier : 3 });
-  if (u && u.execute > 0 && !e.def.boss && !e.def.elite && e.hp > 0 && e.hp / e.max < u.execute) { e.hp = 0; sim.events.push({ t: 'eat', x: e.x, y: e.y }); }
+  if (u && u.execute > 0 && !e.def.boss && !e.def.elite && e.hp > 0 && e.hp / e.max < u.execute) { dealt += e.hp; e.hp = 0; sim.events.push({ t: 'eat', x: e.x, y: e.y }); }
+  if (src) { sim.dmgBy[src] = (sim.dmgBy[src] || 0) + dealt; sim.dmgTotal += dealt; }
   if (e.hp <= 0) die(sim, e);
 }
 function strike(sim: Sim, u: UnitDef, e: Enemy, raw: number, ctx: Ctx): void {
@@ -277,7 +297,7 @@ export function useAbx(sim: Sim): number {
   }
   const raw = 300 * count(sim, 'abx') * (1 + 0.2 * sim.up.med);
   sim.events.push({ t: 'abx', ok: true, n: targets.length, pts: targets.map(e => [e.x, e.y]) });
-  for (const e of targets) hurt(sim, e, raw, null, 1, false, { vax: false, trig: false });
+  for (const e of targets) hurt(sim, e, raw, null, 1, false, { vax: false, trig: false }, 'abx');
   sim.enemies = sim.enemies.filter(e => e.hp > 0);
   return targets.length;
 }
@@ -328,7 +348,7 @@ export function tick(sim: Sim, dt: number): void {
       if (e.skillT >= 7) { e.skillT = 0; born.push(['pollen', e.s + 4], ['pollen', e.s - 6], ['smoke', e.s - 12]); sim.events.push({ t: 'skill', x: e.x, y: e.y, text: '유발 요인' }); }
       if (e.skill2T >= 0.5) {
         e.skill2T = 0;
-        if (nIcs > 0) hurt(sim, e, 160 * nIcs * (1 + 0.2 * sim.up.med), null, 1, false, ctx);
+        if (nIcs > 0) hurt(sim, e, 160 * nIcs * (1 + 0.2 * sim.up.med), null, 1, false, ctx, 'ics');
         else if (e.hp > 0) e.hp = Math.min(e.max, e.hp + e.max * 0.002);
       }
     } else if (e.def.id === 'bossPneu') {
@@ -343,7 +363,7 @@ export function tick(sim: Sim, dt: number): void {
     const u = UNIT[c.id];
     if (c.nx > 0) c.nx -= dt;
     if (u.dmg <= 0) continue;
-    const p = cellCenter(i), rate = u.cilia && smoke ? 0.5 : 1, raw = u.dmg * (1 + 0.2 * upOf(sim, u));
+    const md = sim.mods[c.id], p = cellCenter(i), rate = (u.cilia && smoke ? 0.5 : 1) * (1 + (md ? md.spd : 0)), raw = u.dmg * (1 + 0.2 * upOf(sim, u)) * (1 + sim.allDmg + (md ? md.dmg : 0));
     for (let k = 0; k < c.n; k++) {
       c.cds[k] -= dt * rate;
       if (c.cds[k] > 0) continue;

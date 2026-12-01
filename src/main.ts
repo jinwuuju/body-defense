@@ -6,8 +6,10 @@ import { setMuted, sfx, unlockAudio } from './view/audio';
 import { MAP_H, computeLayout, type Layout } from './view/layout';
 import { draw, feed, newView, type View } from './view/render';
 import { enemyIcon, mapSprite, uiIcon, unitIcon } from './view/sprites';
-import { $, initModal, modalOpen } from './ui/dom';
-import { enemyInfo, recipeInfo, showBrief, showDeadline, showDesk, showNotebook, showTitle, showUpgrade, unitInfo } from './ui/panels';
+import { equippedAcc, simMods } from './core/meta';
+import { $, closeModal, initModal, modalOpen, on, openModal } from './ui/dom';
+import { hideLobby, initLobby, showLobby } from './ui/lobby';
+import { enemyInfo, recipeInfo, showBrief, showDeadline, showDesk, showNotebook, showUpgrade, unitInfo } from './ui/panels';
 import { addOnce, loadSave, pickCard, store } from './ui/store';
 
 const app = $('#app');
@@ -17,7 +19,7 @@ app.innerHTML = `
     <div id='top'>
       <div class='pill wave'><b id='wv'>진입</b><span id='zn'>코안</span></div>
       <div class='gauge'><i id='gg'></i><b id='ggt'>0/50</b><em id='tm'></em></div>
-      <div class='tools'><button id='spd' title='속도'>×1</button><button id='pau' title='일시정지'>Ⅱ</button><button id='snd' title='소리'>♪</button></div>
+      <div class='tools'><button id='spd' title='속도'>×1</button><button id='pau' title='일시정지'>Ⅱ</button><button id='snd' title='소리'>♪</button><button id='home' title='홈으로'>⌂</button></div>
     </div>
     <div id='ticker'></div>
     <div id='myth' class='hidden'></div>
@@ -43,6 +45,7 @@ app.innerHTML = `
       </div>
     </div>
   </div>
+  <div id='lobby' class='hidden'></div>
   <div id='modal'></div>`;
 initModal($('#modal'));
 const setIcon = (sel: string, url: string): void => { ($(sel) as unknown as HTMLImageElement).src = url; };
@@ -322,6 +325,13 @@ bind('ca-sell', () => { if (sim && view.sel >= 0 && sell(sim, view.sel)) clearSe
 bind('spd', () => { speed = speed === 1 ? 2 : 1; save.speed = speed; store(save); });
 bind('snd', () => { save.muted = !save.muted; setMuted(save.muted); store(save); });
 bind('pau', () => { userPaused = !userPaused; });
+bind('home', () => {
+  if (!sim || sim.over) return;
+  closeGacha(); clearSel();
+  const m = openModal(`<div class='tag warn'>홈으로</div><h3>취재를 그만두고 홈으로 갈까?</h3><p class='hint'>그만두면 이번 판의 점수와 보상은 없다.</p><div class='rowbtn'><button class='quit'>그만두기</button><button class='stay primary'>계속하기</button></div>`, 'quitask');
+  on(m, '.stay', closeModal);
+  on(m, '.quit', () => { closeModal(); sim = null; view = newView(); coachKey = ''; $('#coach').innerHTML = ''; title(); });
+});
 window.addEventListener('keydown', e => {
   if (!sim || modalOpen()) return;
   if (view.intro) { skipIntro(); return; }
@@ -444,8 +454,8 @@ function hud(s: Sim, now: number): void {
 }
 
 function startRun(): void {
-  sim = newSim((Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0);
-  view = newView(); deskTurn = 0; userPaused = false; overAt = 0; runSeen = new Set(); tickQ.length = 0; lastCoins = sim.coins;
+  sim = newSim((Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0, simMods(save));
+  view = newView(); view.skins = equippedAcc(save); deskTurn = 0; userPaused = false; overAt = 0; runSeen = new Set(); tickQ.length = 0; lastCoins = sim.coins;
   clearSel(); closeGacha(); hideTip();
   mythReady.fill(false);
   myth.classList.remove('hidden'); placeMyth(); updateMyth(sim);
@@ -453,7 +463,9 @@ function startRun(): void {
   view.intro = { kind: 'run', t: 0, d: 3.4, z: 0, id: '' };
 }
 
-function title(): void { myth.classList.add('hidden'); showTitle(save, startRun, () => showNotebook(save, title)); }
+/** Home screen (lobby). The battlefield keeps drawing behind it. */
+function title(): void { myth.classList.add('hidden'); closeGacha(); hideTip(); showLobby(); }
+initLobby($('#lobby'), save, () => { hideLobby(); startRun(); });
 
 let last = performance.now(), slowT = 0;
 function frame(now: number): void {

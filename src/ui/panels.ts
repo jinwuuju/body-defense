@@ -1,8 +1,11 @@
 // Modal panels: title, desk call, boss briefing, upgrades, recipe card, notebook, deadline.
 import { ENEMIES, ENEMY, FAM_NAME, KIND_NAME, LINKS, RECIPES, TIER_NAME, UNIT, UNITS, type Kind, type Recipe, type UnitDef } from '../data/defs';
 import { CARDS, CARD_TYPE_ASK, CARD_TYPE_NAME, FACTS, HEADSETS, type Brief, type Card } from '../data/desk';
-import { canCraft, count, upCost, upgrade, type Sim, type UpFam } from '../core/sim';import { sfx } from '../view/audio';
-import { enemyIcon, unitIcon } from '../view/sprites';
+import { canCraft, count, upCost, upgrade, type Sim, type UpFam } from '../core/sim';import { STAGE } from '../data/meta';
+import { equippedAcc, moneyFor, openChest, scoreOf } from '../core/meta';
+import { sfx } from '../view/audio';
+import { enemyIcon, uiIcon, unitIcon } from '../view/sprites';
+import { revealChest } from './chest';
 import { $, closeModal, esc, on, openModal, shuffle } from './dom';
 import { rankOf, store, type Save } from './store';
 
@@ -26,20 +29,6 @@ export function enemyInfo(id: string): string {
   const chips = (good.length ? `<span class='chip good'>잘 듣는다 · ${good.join(', ')}</span>` : '') + (bad.length ? `<span class='chip none'>안 듣는다 · ${bad.join(', ')}</span>` : '');
   return `<div class='ihead'><img class='pix' src='${enemyIcon(id, e.r)}' alt=''><div><b><span class='tier foe'>${e.boss ? '보스' : e.elite ? '정예' : '적'}</span> ${e.name}</b><small>${e.plain}</small></div></div>
     <p class='fact'>${e.fact}</p>${chips ? `<div class='chips'>${chips}</div>` : ''}${e.pitfall ? `<p class='pit'>기사 주의 · ${e.pitfall}</p>` : ''}`;
-}
-
-export function showTitle(save: Save, onStart: () => void, onNote: () => void): void {
-  const r = rankOf(save.xp), route = ['코·기도', '식도·위', '소장·췌장', '간', '심장·혈관', '전신 순환', '대장·배출'];
-  const m = openModal(`
-    <div class='logo'><small>코로 들어간 건강기자</small><h1>몸속 <span>디펜스</span></h1></div>
-    <div class='hero'>${['cilia', 'macro', 'anti', 'abx', 'esc'].map(id => `<img class='pix' src='${unitIcon(id)}' alt=''>`).join('')}</div>
-    <p class='sub'>몸의 방어를 도우며 취재하고, 마감까지 살아남아라.</p>
-    <ol class='route'>${route.map((n, i) => `<li class='${i === 0 ? 'open' : 'lock'}'><b>${i + 1}</b>${n}${i === 0 ? '' : '<i>준비 중</i>'}</li>`).join('')}</ol>
-    <p class='rank'>${r.name} · XP ${save.xp}${r.next ? ' / ' + r.next : ''} · 최고 ${save.best ? save.best + '웨이브' : '기록 없음'}${save.wins ? ' · 완주 ' + save.wins + '회' : ''}</p>
-    <div class='rowbtn'><button class='start primary'>취재 시작</button><button class='note'>취재수첩</button></div>
-    <p class='credit'>제작 진우주 · 의학 내용은 전문가 검수 전의 학습용 초안입니다</p>`, 'title');
-  on(m, '.start', () => { closeModal(); onStart(); });
-  on(m, '.note', onNote);
 }
 
 export function showOpening(done: () => void): void {
@@ -113,31 +102,52 @@ export function recipeInfo(r: Recipe, sim: Sim): string {
   return `<div class='ihead'><img class='pix' src='${unitIcon(r.id)}' alt=''><div><b><span class='tier t4'>신화</span> ${u.name}</b><small>${u.plain}</small></div></div>
     <div class='ings'>${need}</div><p class='fact'>${r.link}</p><p class='passive'>${ready ? '재료가 다 모였다. 아이콘을 누르면 바로 소환!' : '재료 3종을 하나씩 모으면 왼쪽 아이콘이 빛난다. 그때 누르면 소환.'}</p>`;
 }
-export function showNotebook(save: Save, onClose: () => void): void {
+function notebookBody(save: Save, tab: number): string {
+  if (tab === 0) {
+    return `<h4>유닛 ${save.seenUnits.length}/${UNITS.length}</h4>` + UNITS.map(u => (save.seenUnits.includes(u.id) ? `<div class='entry'>${unitInfo(u, 1)}</div>` : `<div class='entry lock'>??? · ${TIER_NAME[u.tier]}</div>`)).join('')
+      + `<h4>적 ${save.seenEnemies.length}/${ENEMIES.length}</h4>` + ENEMIES.map(e => (save.seenEnemies.includes(e.id) ? `<div class='entry'>${enemyInfo(e.id)}</div>` : `<div class='entry lock'>???</div>`)).join('');
+  }
+  if (tab === 1) {
+    const rs = RECIPES.filter(r => save.recipes.includes(r.id)).map(r => `<li>${r.link}<small>${r.expl}</small></li>`), ls = LINKS.filter(l => save.links.includes(l.id)).map(l => `<li>${l.text}</li>`);
+    const all = rs.concat(ls);
+    return `<p class='hint'>발견한 관계는 기획의 재료다. 두 개 이상을 이으면 기획 기사가 된다.</p><ul class='links'>${all.join('') || `<li class='lock'>아직 발견한 관계가 없다</li>`}</ul><p class='hint'>아직 못 찾은 관계 ${RECIPES.length + LINKS.length - all.length}개</p>`;
+  }
+  if (tab === 2) {
+    const ws = CARDS.filter(c => (save.wrong[c.id] || 0) > 0);
+    return ws.length ? ws.map(c => `<div class='entry'><b>${c.q}</b><p class='fact'>정답 · ${c.a[0]}</p><p class='pit'>${c.why}</p></div>`).join('') : `<p class='hint'>오답이 없다. 틀린 문제는 오답 몬스터로 돌아오고, 잡으면 여기서 지워진다.</p>`;
+  }
+  return save.articles.length ? save.articles.slice().reverse().map(a => `<div class='entry'><small>${a.date} · ${a.win ? '완주' : a.wave + '웨이브'} · 데스크 평가 ${a.score}/5</small><b>${esc(a.headline)}</b>${a.lead ? `<p class='fact'>${esc(a.lead)}</p>` : ''}${a.plan ? `<p class='pit'>기획 · ${esc(a.plan)}</p>` : ''}</div>`).join('') : `<p class='hint'>아직 쓴 기사가 없다. 한 판이 끝나면 마감에서 기사를 쓴다.</p>`;
+}
+
+/** Notebook with its four tabs, drawn into any element (a modal in battle, a tab on the home screen). */
+export function notebookInto(host: HTMLElement, save: Save): void {
   let tab = 0;
+  const tabs = ['도감', '관계도', '오답 노트', '내 기사'];
   const render = (): void => {
-    let body = '';
-    if (tab === 0) {
-      body = `<h4>유닛 ${save.seenUnits.length}/${UNITS.length}</h4>` + UNITS.map(u => (save.seenUnits.includes(u.id) ? `<div class='entry'>${unitInfo(u, 1)}</div>` : `<div class='entry lock'>??? · ${TIER_NAME[u.tier]}</div>`)).join('')
-        + `<h4>적 ${save.seenEnemies.length}/${ENEMIES.length}</h4>` + ENEMIES.map(e => (save.seenEnemies.includes(e.id) ? `<div class='entry'>${enemyInfo(e.id)}</div>` : `<div class='entry lock'>???</div>`)).join('');
-    } else if (tab === 1) {
-      const rs = RECIPES.filter(r => save.recipes.includes(r.id)).map(r => `<li>${r.link}<small>${r.expl}</small></li>`), ls = LINKS.filter(l => save.links.includes(l.id)).map(l => `<li>${l.text}</li>`);
-      const all = rs.concat(ls);
-      body = `<p class='hint'>발견한 관계는 기획의 재료다. 두 개 이상을 이으면 기획 기사가 된다.</p><ul class='links'>${all.join('') || `<li class='lock'>아직 발견한 관계가 없다</li>`}</ul><p class='hint'>아직 못 찾은 관계 ${RECIPES.length + LINKS.length - all.length}개</p>`;
-    } else if (tab === 2) {
-      const ws = CARDS.filter(c => (save.wrong[c.id] || 0) > 0);
-      body = ws.length ? ws.map(c => `<div class='entry'><b>${c.q}</b><p class='fact'>정답 · ${c.a[0]}</p><p class='pit'>${c.why}</p></div>`).join('') : `<p class='hint'>오답이 없다. 틀린 문제는 오답 몬스터로 돌아오고, 잡으면 여기서 지워진다.</p>`;
-    } else {
-      body = save.articles.length ? save.articles.slice().reverse().map(a => `<div class='entry'><small>${a.date} · ${a.win ? '완주' : a.wave + '웨이브'} · 데스크 평가 ${a.score}/5</small><b>${esc(a.headline)}</b>${a.lead ? `<p class='fact'>${esc(a.lead)}</p>` : ''}${a.plan ? `<p class='pit'>기획 · ${esc(a.plan)}</p>` : ''}</div>`).join('') : `<p class='hint'>아직 쓴 기사가 없다. 한 판이 끝나면 마감에서 기사를 쓴다.</p>`;
-    }
-    const tabs = ['도감', '관계도', '오답 노트', '내 기사'];
-    const m = openModal(`<div class='tag'>취재수첩</div><div class='tabs'>${tabs.map((t, i) => `<button class='tab ${i === tab ? 'on' : ''}'>${t}</button>`).join('')}</div><div class='scroll'>${body}</div><button class='go'>닫기</button>`, 'notebook');
-    on(m, '.tab', (_b, i) => { tab = i; render(); });
-    on(m, '.go', () => { closeModal(); onClose(); });
+    host.innerHTML = `<div class='tabs'>${tabs.map((t, i) => `<button class='tab ${i === tab ? 'on' : ''}'>${t}</button>`).join('')}</div><div class='scroll'>${notebookBody(save, tab)}</div>`;
+    on(host, '.tab', (_b, i) => { tab = i; render(); });
   };
   render();
 }
 
+export function showNotebook(save: Save, onClose: () => void): void {
+  const m = openModal(`<div class='tag'>취재수첩</div><div class='nb'></div><button class='go'>닫기</button>`, 'notebook');
+  notebookInto($('.nb', m), save);
+  on(m, '.go', () => { closeModal(); onClose(); });
+}
+
+const fmt = (n: number): string => Math.round(n).toLocaleString('ko-KR');
+
+/** Counts a number up so the score lands with a little drama. */
+function countUp(el: HTMLElement, to: number): void {
+  const t0 = performance.now(), d = 900;
+  const step = (now: number): void => {
+    const k = Math.min(1, (now - t0) / d), e = 1 - Math.pow(1 - k, 3);
+    el.textContent = fmt(to * e);
+    if (k < 1) { if (Math.random() < 0.3) sfx('click'); requestAnimationFrame(step); } else sfx('ok');
+  };
+  requestAnimationFrame(step);
+}
 /** Deadline: every run ends with a short article built from what the player saw. */
 export function showDeadline(sim: Sim, save: Save, done: (again: boolean) => void): void {
   const win = sim.over === 2, wave = sim.wave;
@@ -148,14 +158,38 @@ export function showDeadline(sim: Sim, save: Save, done: (again: boolean) => voi
   const links = RECIPES.filter(r => save.recipes.includes(r.id)).map(r => r.link).concat(LINKS.filter(l => save.links.includes(l.id)).map(l => l.text));
   let picked: number[] = [], head = -1;
 
+  // Rewards are paid once, here: money for every run, a stage chest for a clear.
+  const stage = STAGE[save.stage] ? save.stage : 'airway', st = STAGE[stage];
+  const sc = scoreOf({ wave, win, kills: sim.kills, deskOk: sim.deskOk, bestCombo: sim.bestCombo, dmgTotal: sim.dmgTotal });
+  const money = moneyFor(sc.total), best0 = save.bestScore[stage] || 0, newBest = sc.total > best0;
+  save.money += money;
+  if (newBest) save.bestScore[stage] = sc.total;
+  if (win) { save.chests[stage] = (save.chests[stage] || 0) + 1; save.clears[stage] = (save.clears[stage] || 0) + 1; }
+  store(save);
+  const accs = equippedAcc(save), total = Math.max(1, sim.dmgTotal);
+  const dmg = Object.entries(sim.dmgBy).filter(([id]) => UNIT[id]).sort((a, b) => b[1] - a[1]).slice(0, 8), top = dmg.length ? dmg[0][1] : 1;
   const stepResult = (): void => {
-    const m = openModal(`<div class='tag ${win ? '' : 'warn'}'>${win ? '1단계 돌파' : '취재 중단'}</div>
-      <h3>${win ? '코에서 폐포까지, 살아서 통과했다' : wave + '웨이브에서 ' + (sim.overWhy === 'boss' ? '보스를 제때 잡지 못했다' : '증상이 한도를 넘었다')}</h3>
-      <ul class='stats'><li>처치 <b>${sim.kills}</b></li><li>최고 콤보 <b>${sim.bestCombo}</b></li><li>데스크 콜 <b>${sim.deskOk}/${sim.deskAll}</b></li><li>입구 차단 <b>${sim.blocked}</b></li><li>항생제 오남용 <b>${sim.misuseTotal}</b></li></ul>
+    const rows = dmg.map(([id, d]) => `<li><img class='pix sm' src='${unitIcon(id, accs[id] || '')}' alt=''><span>${UNIT[id].name}<i class='tier t${UNIT[id].tier}'>${TIER_NAME[UNIT[id].tier]}</i></span><b><em style='width:${((d / top) * 100).toFixed(1)}%'></em></b><small>${fmt(d)} · ${Math.round((d / total) * 100)}%</small></li>`).join('');
+    const m = openModal(`<div class='tag ${win ? '' : 'warn'}'>${win ? st.n + '단계 돌파' : '취재 중단'}</div>
+      <h3>${win ? st.name + ', 살아서 통과했다' : wave + '웨이브에서 ' + (sim.overWhy === 'boss' ? '보스를 제때 잡지 못했다' : '증상이 한도를 넘었다')}</h3>
+      <div class='score'><small>점수</small><b class='cnt'>0</b>${newBest ? `<span class='best'>최고 기록!</span>` : `<span class='prev'>최고 ${fmt(best0)}</span>`}</div>
+      <details class='parts'><summary>점수 내역</summary><ul>${sc.parts.map(p => `<li><span>${p[0]}</span><b>${fmt(p[1])}</b></li>`).join('')}</ul></details>
+      <h4 class='dmgh'>누적 피해 <b>${fmt(sim.dmgTotal)}</b></h4><ul class='dmg'>${rows || `<li class='lock'>기록된 피해가 없다</li>`}</ul>
+      <div class='rwd'><span class='pill'><img src='${uiIcon('money')}' alt=''>원고료 <b>+${fmt(money)}</b></span>${win ? `<span class='pill gold'><img src='${uiIcon('chest')}' alt=''>${st.name} 상자 <b>+1</b></span>` : ''}</div>
+      ${win ? `<div class='chestbox'><img class='bigchest' src='${uiIcon('chest')}' alt=''><button class='openc primary'>상자 열기</button></div><div class='rvhost'></div>` : `<p class='hint'>클리어하면 ${st.name} 상자를 얻는다. 원고료를 모아 홈의 상자 탭에서 살 수도 있다.</p>`}
+      <ul class='stats'><li>처치 <b>${sim.kills}</b></li><li>최고 콤보 <b>${sim.bestCombo}</b></li><li>데스크 콜 <b>${sim.deskOk}/${sim.deskAll}</b></li><li>신화 <b>${sim.mythics}</b></li><li>오남용 <b>${sim.misuseTotal}</b></li></ul>
       <p class='hint'>판은 끝났지만 기사는 남는다. 본 것으로 마감하자.</p><button class='go primary'>마감하러 가기</button>`, 'deadline');
+    countUp($('.cnt', m), sc.total);
+    if (newBest) window.setTimeout(() => sfx('gWin', 2), 950);
+    on(m, '.openc', b => {
+      const res = openChest(save, stage, Math.random);
+      if (!res) return;
+      store(save);
+      (b.closest('.chestbox') as HTMLElement).classList.add('hidden');
+      revealChest($('.rvhost', m), res, () => undefined);
+    });
     on(m, '.go', stepFacts);
-  };
-  const stepFacts = (): void => {
+  };  const stepFacts = (): void => {
     const m = openModal(`<div class='tag'>마감 1/3 · 팩트 고르기</div><h3>기사에 넣을 사실 ${need}개를 고르자</h3><p class='hint'>틀리거나 부풀린 문장이 섞여 있다.</p>
       <div class='opts'>${facts.map(f => `<button class='opt'>${f.text}</button>`).join('')}</div><button class='go primary' disabled>다음</button>`, 'deadline');
     on(m, '.opt', (b, i) => {
@@ -198,7 +232,7 @@ export function showDeadline(sim: Sim, save: Save, done: (again: boolean) => voi
       <li class='${lead.length >= 20 ? 'good' : 'mid'}'>${lead.length >= 20 ? '리드를 썼다. 아래를 스스로 점검하자' : '리드를 쓰지 않았다. 쓰는 만큼 는다'}<small>무엇이·왜가 한 문장에 있는가 / 단정 표현에 근거가 있는가 / 독자가 할 일이 있는가</small></li></ul>
       <p class='rw good'>XP +${xp}${before !== after ? ' · 승진! ' + after : ''}</p>
       ${lead ? `<button class='copy ghost'>AI 첨삭용 프롬프트 복사</button>` : ''}
-      <div class='rowbtn'><button class='again primary'>다시 취재</button><button class='go'>처음으로</button></div>`, 'deadline');
+      <div class='rowbtn'><button class='again primary'>다시 취재</button><button class='go'>홈으로</button></div>`, 'deadline');
     on(m, '.copy', b => { void navigator.clipboard.writeText(prompt).then(() => { b.textContent = '복사했다. AI에 붙여넣자'; }, () => { b.textContent = '복사하지 못했다'; }); });
     on(m, '.again', () => { closeModal(); done(true); });
     on(m, '.go', () => { closeModal(); done(false); });

@@ -24,6 +24,8 @@ export interface View {
   sel: number; zone: number; scene: HTMLCanvasElement | null; sceneKey: string; goldBump: number; intro: Intro | null; comboPop: number;
   /** Unit being dragged: source cell, pointer in board space, and the cell under it (-1 off the grid). */
   drag: { from: number; x: number; y: number; to: number } | null;
+  /** Equipped skin accessory per unit id. */
+  skins: Record<string, string>;
 }
 
 export function newView(): View {
@@ -31,7 +33,7 @@ export function newView(): View {
   return {
     t: 0, shake: 0, stop: 0, slow: 0, flash: 0, flashCol: '#ffffff', parts: [], floats: [], fx: [], rings: [], ghosts: [], decals: [], motes: [],
     kick: grid(), kdx: grid(), kdy: grid(), pop: new Array<number>(COLS * ROWS).fill(0), drop: new Array<number>(COLS * ROWS).fill(0), lastStop: -9,
-    recoil: new Map(), bubbles: new Map(), sel: -1, zone: 0, scene: null, sceneKey: '', goldBump: 0, intro: null, comboPop: 0, drag: null,
+    recoil: new Map(), bubbles: new Map(), sel: -1, zone: 0, scene: null, sceneKey: '', goldBump: 0, intro: null, comboPop: 0, drag: null, skins: {},
   };
 }
 const KIND_COL: Record<string, string> = { dust: '#a8998a', pm: '#6d6875', pollen: '#f2cf4a', smoke: '#b3b3be', cold: '#7fcf7a', flu: '#e0607f', bact: '#58b8c8', resist: '#9a7ae0', asthma: '#e8615a', wrong: '#f7f0de' };
@@ -299,16 +301,16 @@ function lumenAnim(g: Ctx, v: View): void {
 const OFF: number[][][] = [[], [[0, 0]], [[-5, 0], [5, 0]], [[0, -4], [-5, 2], [5, 2]]];
 
 /** Draws a unit with its feet at (x, y). flash whitens it (attack charge), shine 0..1 runs a light sweep across it. */
-function drawUnit(g: Ctx, id: string, f: number, x: number, y: number, sx: number, sy: number, flash: number, shine: number): void {
-  const spr = unitSprite(id, f), ax = Math.floor(spr.width / 2);
+function drawUnit(g: Ctx, id: string, f: number, x: number, y: number, sx: number, sy: number, flash: number, shine: number, acc = ''): void {
+  const spr = unitSprite(id, f, acc), ax = Math.floor(spr.width / 2), feet = Number(spr.dataset.feet) || UNIT_FEET;
   g.save();
   g.translate(x, y); g.scale(sx, sy);
-  g.drawImage(spr, -ax, -UNIT_FEET);
-  if (flash > 0.01) { g.globalAlpha *= Math.min(1, flash); g.drawImage(unitFlash(id, f), -ax, -UNIT_FEET); }
+  g.drawImage(spr, -ax, -feet);
+  if (flash > 0.01) { g.globalAlpha *= Math.min(1, flash); g.drawImage(unitFlash(id, f, acc), -ax, -feet); }
   else if (shine >= 0 && shine < 1) {
     const bx = -16 + shine * 32;
     g.beginPath(); g.moveTo(bx, -UNIT_FEET - 2); g.lineTo(bx + 6, -UNIT_FEET - 2); g.lineTo(bx - 2, 3); g.lineTo(bx - 8, 3); g.closePath(); g.clip();
-    g.globalAlpha *= 0.7; g.drawImage(unitFlash(id, f), -ax, -UNIT_FEET);
+    g.globalAlpha *= 0.7; g.drawImage(unitFlash(id, f, acc), -ax, -feet);
   }
   g.restore();
 }
@@ -349,7 +351,7 @@ function drawCells(g: Ctx, sim: Sim, v: View, dt: number): void {
       }
       const S = T.scale * pop;
       if (faded) g.globalAlpha = 0.3;
-      drawUnit(g, c.id, f, p.x + off[k][0] + ix, p.y + 9 + off[k][1] + iy - hover + dropY, S * sx * (1 + 0.2 * q), S * sy * (1 - 0.2 * q), z >= 2 ? q * 0.55 : 0, shine);
+      drawUnit(g, c.id, f, p.x + off[k][0] + ix, p.y + 9 + off[k][1] + iy - hover + dropY, S * sx * (1 + 0.2 * q), S * sy * (1 - 0.2 * q), z >= 2 ? q * 0.55 : 0, shine, v.skins[c.id] || '');
       g.globalAlpha = 1;
     }
     if (!faded) { orbs(g, z, p.x, body, tt, true); if (T.halo) halo(g, z, p.x, p.y + 9 - 19 * T.scale - hover - 1 + dropY, tt); }
@@ -400,7 +402,7 @@ function drawDrag(g: Ctx, sim: Sim, v: View): void {
   const x = Math.round(d.x), y = Math.round(d.y), off = OFF[c.n], f = Math.floor(v.t * 6) % 2;
   g.globalAlpha = 0.35; g.fillStyle = '#22151d'; oval(g, x, y + 10, 9, 3); g.globalAlpha = 1;
   const S = TIER_LOOK[u.tier].scale;
-  for (let k = 0; k < c.n; k++) drawUnit(g, c.id, f, x + off[k][0], y + 4 + off[k][1], S, S, 0, -1);
+  for (let k = 0; k < c.n; k++) drawUnit(g, c.id, f, x + off[k][0], y + 4 + off[k][1], S, S, 0, -1, v.skins[c.id] || '');
 }
 
 function drawEnemies(g: Ctx, sim: Sim, v: View, dt: number, minX: number, maxX: number): void {
@@ -769,10 +771,10 @@ function mythicCut(g: Ctx, v: View, L: Layout, it: Intro, real: number): void {
     const k = Math.min(1, t / 0.55), e = k * k * (3 - 2 * k);
     needs.forEach((id, i) => {
       const s = from[i] ? [L.ox + from[i][0], L.oy + from[i][1] + 9] : [cx + Math.cos(i * 2.09) * 80, cy + Math.sin(i * 2.09) * 80];
-      const an = i * 2.094 + e * 4, rad = (1 - e) * 46, tx = cx + Math.cos(an) * rad, ty = cy + 8 + Math.sin(an) * rad;
+      const an = (i / Math.max(1, needs.length)) * TAU + e * 4, rad = (1 - e) * 46, tx = cx + Math.cos(an) * rad, ty = cy + 8 + Math.sin(an) * rad;
       const x = s[0] + (tx - s[0]) * e, y = s[1] + (ty - s[1]) * e;
       glow(g, x, y - 10, 14, TIER_COLOR[UNIT[id].tier], 0.7);
-      drawUnit(g, id, f, x, y, 2, 2, e * 0.7, -1);
+      drawUnit(g, id, f, x, y, 2, 2, e * 0.7, -1, v.skins[id] || '');
     });
   } else {
     const k = t - 0.62, fl = Math.max(0, 1 - k / 0.3);
@@ -784,7 +786,7 @@ function mythicCut(g: Ctx, v: View, L: Layout, it: Intro, real: number): void {
     g.globalAlpha = a;
     for (let i = 0; i < 10; i++) { const an = t * 1.8 + (i / 10) * TAU, rr = 34 + Math.sin(t * 3 + i) * 4; sparkle(g, cx + Math.cos(an) * rr * 1.3, cy - 16 + Math.sin(an) * rr * 0.6, 1.5 + (i % 3), i % 2 ? '#ffffff' : hue(t * 90 + i * 36)); }
     const S = 3.4 * grow(k * 1.1) + Math.sin(t * 3) * 0.06;
-    drawUnit(g, it.id, f, cx, cy + 20, S, S, fl, -1);
+    drawUnit(g, it.id, f, cx, cy + 20, S, S, fl, -1, v.skins[it.id] || '');
     label(g, cx, cy - 58, '신화 소환', hue(t * 90 + 30), 8);
     label(g, cx, cy + 36, u.name, '#ffffff', u.name.length > 8 ? 11 : 14);
     if (r) label(g, cx, cy + 50, r.link, '#ffd6e4', 6);

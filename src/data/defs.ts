@@ -6,8 +6,10 @@ export const KIND_NAME: Record<Kind, string> = {
   dust: '큰 먼지', pm: '미세먼지', pollen: '꽃가루', smoke: '담배 연기', cold: '감기 바이러스',
   flu: '독감 바이러스', bact: '세균', resist: '내성균', asthma: '천식 염증', wrong: '오답',
 };
-// Balance knobs (tuned with tests/diag.test.ts).
-export const TUNE = { hp: 1.3, grow: 1.26, cnt: 1.7 };
+// Balance knobs (tuned with tests/sweep and tests/diag.test.ts). hp/grow/cnt: enemy hp, growth per wave and count;
+// boss: boss hp multiplier; gold: kill gold multiplier; sumStep/sumMax: summon cost growth and cap; odds: hero/legend summon odds.
+// 2026-12-01 target: careful bot about 25%, human-like bot about 13%, careless bot 0% (luck decides the close runs).
+export const TUNE = { hp: 1.3, grow: 1.26, cnt: 1.7, boss: 1.1, gold: 1, sumStep: 2, sumMax: 60, odds: 1 };
 export const TIER_NAME = ['일반', '희귀', '영웅', '전설', '신화'];
 export const TIER_COLOR = ['#b9c0cc', '#6fb3f2', '#b98cf5', '#f6c453', '#ff7a8a'];
 export const TIER_SELL = [8, 20, 50, 120, 300];
@@ -80,7 +82,7 @@ export const ENEMIES: EnemyDef[] = [
   enemy('wrong', 'wrong', '오답', 220, 12, 10, 6, '틀린 문제가 돌아왔다', '잡으면 취재 코인을 얻고 정답을 다시 확인한다.', '', 1),
   enemy('pmstorm', 'pm', '미세먼지 폭풍', 900, 11, 40, 9, '코털로는 못 막는다', '미세먼지가 짙은 날은 코의 거름 장치만으로는 부족하다. 점액과 섬모, 폐포의 대식세포가 뒤를 받친다.', '농도 「나쁨」 기준은 기관마다 다르다. 어느 기준인지 밝힌다.', 1),
   enemy('bossFlu', 'flu', '독감 대유행', 18000, 9, 150, 12, '빠르게 불어나는 인플루엔자', '인플루엔자는 빠르게 불어나며 퍼진다. 백신으로 훈련된 면역과 항바이러스제가 듣고, 항생제는 듣지 않는다.', '독감 유행 기사에 감기 대처법을 섞지 않는다.', 2),
-  enemy('bossAsthma', 'asthma', '천식 발작', 13000, 7, 200, 13, '기도가 붓고 좁아진다', '천식은 기도의 만성 염증이다. 꽃가루와 연기 같은 유발 요인이 있으면 기도가 붓고 좁아진다. 면역의 과민 반응이라 면역세포와 항생제로는 잡지 못하고, 흡입 조절제가 염증을 가라앉힌다.', '조절제(꾸준히)와 완화제(숨찰 때)를 구분해 쓴다.', 2),
+  enemy('bossAsthma', 'asthma', '천식 발작', 12300, 7, 200, 13, '기도가 붓고 좁아진다', '천식은 기도의 만성 염증이다. 꽃가루와 연기 같은 유발 요인이 있으면 기도가 붓고 좁아진다. 면역의 과민 반응이라 면역세포와 항생제로는 잡지 못하고, 흡입 조절제가 염증을 가라앉힌다.', '조절제(꾸준히)와 완화제(숨찰 때)를 구분해 쓴다.', 2),
   enemy('bossPneu', 'bact', '세균성 폐렴', 340000, 7, 300, 13, '폐포에 진물이 찬다', '세균이 폐포에서 불어나면 진물이 차서 산소를 맞바꿀 자리가 준다. 세균성 폐렴에는 항생제가 듣는다.', '폐렴의 원인은 세균만이 아니다. 바이러스성도 있어 항생제가 늘 답은 아니다.', 2),
 ];
 export const ENEMY: Record<string, EnemyDef> = Object.fromEntries(ENEMIES.map(e => [e.id, e]));
@@ -91,7 +93,7 @@ export const WAVES: WaveDef[] = [
   wave([['dust', 10]]),
   wave([['dust', 10], ['pollen', 4]]),
   wave([['pollen', 8], ['dust', 8]]),
-  wave([['pm', 12], ['dust', 6]]),
+  wave([['pm', 10], ['dust', 5]]),
   wave([['pm', 12], ['pmstorm', 1]]),
   wave([['cold', 12], ['dust', 6]]),
   wave([['cold', 10], ['smoke', 3]]),
@@ -118,11 +120,12 @@ export const ZONES: ZoneDef[] = [
   { name: '폐포', line: '산소와 이산화탄소를 맞바꾼다', wall: '#e79a9c', lumen: '#ffe8e4', edge: '#b0606c', floor: '#f1b3b1', tile: '#f9c9c6' },
 ];
 
+/** needs may repeat an id: each entry is one unit consumed. */
 export interface Recipe { id: string; needs: string[]; q: string; expl: string; link: string; }
 export const RECIPES: Recipe[] = [
-  { id: 'esc', needs: ['mucus', 'cilia', 'cough'], q: '기도가 스스로 먼지를 내보내는 세 단계는?', expl: '점액이 붙잡고, 섬모가 목 쪽으로 올리고, 기침이 밖으로 내보낸다.', link: '점액 → 섬모 → 기침: 기도의 자체 청소' },
-  { id: 'memory', needs: ['vax', 'macro', 'anti'], q: '백신이 다음 감염에 대비시키는 과정을 이루는 셋은?', expl: '백신이 병원체의 모양을 미리 보여 주면, 대식세포 같은 세포가 그 정보를 전달하고, B세포가 항체와 기억세포를 만들어 둔다.', link: '백신 → 정보 전달 → 항체·기억세포: 면역 기억' },
-  { id: 'guard', needs: ['mask', 'neutro', 'abx'], q: '세균성 폐렴에 맞서는 예방·면역·치료를 하나씩 고르면?', expl: '손씻기와 마스크로 덜 들어오게 하고, 호중구가 세균과 싸우며, 항생제가 세균을 직접 잡는다.', link: '예방 + 면역 + 항생제: 세균성 폐렴의 세 방어선' },
+  { id: 'esc', needs: ['mucus', 'mucus', 'cilia', 'cilia', 'cough', 'cough'], q: '기도가 스스로 먼지를 내보내는 세 단계는?', expl: '점액이 붙잡고, 섬모가 목 쪽으로 올리고, 기침이 밖으로 내보낸다.', link: '점액 → 섬모 → 기침: 기도의 자체 청소' },
+  { id: 'memory', needs: ['vax', 'macro', 'macro', 'anti', 'anti'], q: '백신이 다음 감염에 대비시키는 과정을 이루는 셋은?', expl: '백신이 병원체의 모양을 미리 보여 주면, 대식세포 같은 세포가 그 정보를 전달하고, B세포가 항체와 기억세포를 만들어 둔다.', link: '백신 → 정보 전달 → 항체·기억세포: 면역 기억' },
+  { id: 'guard', needs: ['mask', 'neutro', 'neutro', 'abx'], q: '세균성 폐렴에 맞서는 예방·면역·치료를 하나씩 고르면?', expl: '손씻기와 마스크로 덜 들어오게 하고, 호중구가 세균과 싸우며, 항생제가 세균을 직접 잡는다.', link: '예방 + 면역 + 항생제: 세균성 폐렴의 세 방어선' },
 ];
 
 export interface LinkDef { id: string; text: string; }
